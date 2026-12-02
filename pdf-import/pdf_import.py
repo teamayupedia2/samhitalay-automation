@@ -197,6 +197,14 @@ class KeyPool:
         self.model_cool: dict[str, float] = {}                    # model -> usable again at (inf = does not exist)
         self.stats: dict[tuple[int, str], list[int]] = {}         # (key no., model) -> [ok, failed]
         self.cooldown = int(os.environ.get("OVERLOAD_COOLDOWN_SECONDS", "60"))
+        self._clients: dict[int, object] = {}   # one long-lived client per key (a temporary Client closes itself when garbage-collected)
+
+    def client(self, j: int):
+        from google import genai
+        with self.lock:
+            if j not in self._clients:
+                self._clients[j] = genai.Client(api_key=self.keys[j])
+            return self._clients[j]
 
     # -- chain handling ------------------------------------------------------------------
     def chain(self, primary: str) -> list[str]:
@@ -279,13 +287,12 @@ class KeyPool:
     # -- the one call everybody uses ------------------------------------------------------
     def generate(self, primary: str, contents, cfg, retries: int = 6, label: str = ""):
         """generate_content with key rotation + model rotation per key. Raises RuntimeError when nothing can work."""
-        from google import genai
         delay = 5.0
         last = ""
         for attempt in range(1, retries + 1):
             j, key, model = self.take(primary)
             try:
-                resp = genai.Client(api_key=key).models.generate_content(model=model, contents=contents, config=cfg)
+                resp = self.client(j).models.generate_content(model=model, contents=contents, config=cfg)
                 self.done(j, model, True)
                 return resp
             except Exception as e:

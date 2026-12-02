@@ -178,7 +178,10 @@ class _Client:
     def __init__(self, api_key): self._key = api_key
     def generate_content(self, **kw): return _Client.gen(self, **kw)
 _gc = _t.ModuleType("google"); _gg = _t.ModuleType("google.genai")
-_gg.Client = lambda api_key: _Models(api_key)
+_made = []
+def _mk(api_key):
+    _made.append(api_key); return _Models(api_key)
+_gg.Client = _mk
 class _Models:
     def __init__(self, k): self.models = _Client(k)
 _gc.genai = _gg; sys.modules["google"] = _gc; sys.modules["google.genai"] = _gg
@@ -187,6 +190,7 @@ _Client.gen = fake_gen({("a", "M1")}, gone={"M0"})
 rp = m.KeyPool(["a", "b"], 6000, ["M1", "M2"])
 for _ in range(6): rp.generate("M0", [], None)
 used = set(calls)
+assert _made == ["a", "b"], _made          # one client per key, reused for every request
 assert [c for c in calls if c[1] == "M0"] == [("a", "M0")]     # 404: tried once, then dropped for every key
 assert ("b", "M1") in used and ("a", "M2") in used          # key a: M1 daily-dead -> M2; key b still on M1
 assert not any(k == "a" and mo == "M1" for k, mo in calls[calls.index(("a", "M1")) + 1:])   # never retried on key a
