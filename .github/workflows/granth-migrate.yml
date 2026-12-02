@@ -1,0 +1,50 @@
+name: Granth structure migration (plan / apply / undo)
+
+# One-time move of granth-wide data into the granth-<CODE> documents (see tools/migrate_granth_structure.py and docs/FIELD-MAP.md).
+#   plan  = read only, prints what would change      apply = backs up first, then migrates      undo = restores the latest backup
+# The backup is saved in Sanity (document migrationBackup-<time>) AND uploaded here as an artifact, so undo works from any run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "plan (nothing is written) | apply | undo"
+        type: choice
+        options: [plan, apply, undo]
+        default: plan
+      keep_chapter_fields:
+        description: "apply only: leave the old values on the chapters (until your website reads the granth document)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: granth-migrate
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+      SANITY_DATASET: ${{ vars.SANITY_DATASET || 'production' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install requests
+      - name: Offline test
+        run: python tests/test_migrate_granth.py
+      - name: Run
+        env:
+          ACTION: ${{ inputs.action }}
+          KEEP: ${{ inputs.keep_chapter_fields && '--keep-chapter-fields' || '' }}
+        run: python tools/migrate_granth_structure.py "$ACTION" $KEEP
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: granth-migration-backup
+          path: backups
+          if-no-files-found: ignore
+          retention-days: 90

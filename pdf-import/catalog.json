@@ -1,0 +1,445 @@
+{
+ "books": [
+  {
+   "code": "CS",
+   "sa": "चरकसंहिता",
+   "en": "Charaka Samhita",
+   "group": "Bruhattrayi",
+   "flat": false
+  },
+  {
+   "code": "SS",
+   "sa": "सुश्रुतसंहिता",
+   "en": "Sushruta Samhita",
+   "group": "Bruhattrayi",
+   "flat": false
+  },
+  {
+   "code": "AH",
+   "sa": "अष्टाङ्गहृदयम्",
+   "en": "Ashtanga Hridaya",
+   "group": "Bruhattrayi",
+   "flat": false
+  },
+  {
+   "code": "ASHTANGA_SANGRAHA",
+   "sa": "अष्टाङ्गसंग्रहः",
+   "en": "Ashtanga Sangraha",
+   "group": "Bruhattrayi",
+   "flat": false
+  },
+  {
+   "code": "MN",
+   "sa": "माधवनिदानम्",
+   "en": "Madhav Nidana",
+   "group": "Laghu Trayi",
+   "flat": false
+  },
+  {
+   "code": "SG",
+   "sa": "शार्ङ्गधरसंहिता",
+   "en": "Sharngadhara Samhita",
+   "group": "Laghu Trayi",
+   "flat": false
+  },
+  {
+   "code": "BHAVAPRAKASHA",
+   "sa": "भावप्रकाश",
+   "en": "Bhavaprakasha",
+   "group": "Laghu Trayi",
+   "flat": false
+  },
+  {
+   "code": "BIJANIGHANTU",
+   "sa": "बीजनिघण्टु",
+   "en": "Bijanighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "AK",
+   "sa": "अमरकोश",
+   "en": "Amarakosha",
+   "group": "Nighantu",
+   "flat": false
+  },
+  {
+   "code": "AM",
+   "sa": "अभिधानमञ्जरी",
+   "en": "Abhidhanamanjari",
+   "group": "Nighantu",
+   "flat": false
+  },
+  {
+   "code": "ABHIDHANARATNAMALA",
+   "sa": "अभिधानरत्नमाला",
+   "en": "Abhidhanaratnamala",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "ASHTANGA",
+   "sa": "अष्टाङ्गनिघण्टु",
+   "en": "Ashtanga Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "CAMATKARA",
+   "sa": "चमत्कारनिघण्टु",
+   "en": "Camatkara Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "DHANVANTARI",
+   "sa": "धन्वन्तरिनिघण्टु",
+   "en": "Dhanvantari Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "DRAVYAGUNASANGRAHA",
+   "sa": "द्रव्यगुणसङ्ग्रह",
+   "en": "Dravyagunasangraha",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "HRDUDAYADIPAKA",
+   "sa": "हृदयदीपकनिघण्टु",
+   "en": "Hrdudayadipaka Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "KD",
+   "sa": "कैयदेवनिघण्टु",
+   "en": "Kaiyadeva Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "LAGHU",
+   "sa": "लघुनिघण्टु",
+   "en": "Laghu Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "MADANADI",
+   "sa": "मदनादिनिघण्टु",
+   "en": "Madanadi Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "MADANAPALA",
+   "sa": "मदनपालनिघण्टु",
+   "en": "Madanapala Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "MADHAVADRAVYAGUNA",
+   "sa": "माधवद्रव्यगुण",
+   "en": "Madhavadravyaguna",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "NAMAMALA",
+   "sa": "नाममाला",
+   "en": "Namamala",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "NIGHANTUSHESHA",
+   "sa": "निघण्टुशेष",
+   "en": "Nighantushesha",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "PARYAYARATNAMALA",
+   "sa": "पर्यायरत्नमाला",
+   "en": "Paryayaratnamala",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "RAJA",
+   "sa": "राजनिघण्टु",
+   "en": "Raja Nighantu",
+   "group": "Nighantu",
+   "flat": false
+  },
+  {
+   "code": "RAJAVALLABHA",
+   "sa": "राजवल्लभनिघण्टु",
+   "en": "Rajavallabha Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "SARASVATI",
+   "sa": "सरस्वतीनिघण्टु",
+   "en": "Sarasvati Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "SHABDACANDRIKA",
+   "sa": "शब्दचन्द्रिका",
+   "en": "Shabdacandrika",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "SHIVAKOSHA",
+   "sa": "शिवकोष",
+   "en": "Shivakosha",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "SHODHALA",
+   "sa": "सोढलनिघण्टु",
+   "en": "Shodhala Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "SIDDHAMANTRA",
+   "sa": "सिद्धमन्त्र",
+   "en": "Siddhamantra",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "SIDDHASARA",
+   "sa": "सिद्धसारनिघण्टु",
+   "en": "Siddhasara Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "SOUSHRUTANIGHATU",
+   "sa": "सौश्रुतनिघण्टु",
+   "en": "Soushrutanighatu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "VAIDIKANIGHANTU",
+   "sa": "वैदिकनिघण्टु",
+   "en": "Vaidika Nighantu",
+   "group": "Nighantu",
+   "flat": true
+  },
+  {
+   "code": "ANANDAKANDA",
+   "sa": "आनन्दकन्द",
+   "en": "Anandkanda",
+   "group": "Rasa Shastra",
+   "flat": false
+  },
+  {
+   "code": "RRS",
+   "sa": "रसरत्नसमुच्चयः",
+   "en": "Rasaratnasamuccaya",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "RRS_COMM",
+   "sa": "रसरत्नसमुच्चयः (टीका)",
+   "en": "Rasaratnasamuccaya (Comm)",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "RSK",
+   "sa": "रससंकेतकालिका",
+   "en": "Rasasamketakalika",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "RASAHRDAYATANTRA",
+   "sa": "रसहृदयतन्त्रम्",
+   "en": "Rasahrdayatantra",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "RASENDRACINTAMANI",
+   "sa": "रसेन्द्रचिन्तामणिः",
+   "en": "Rasendracintamani",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "RASARATNAKARA",
+   "sa": "रसरत्नाकरः",
+   "en": "Rasaratnakara",
+   "group": "Rasa Shastra",
+   "flat": false
+  },
+  {
+   "code": "RASADHYAYA",
+   "sa": "रसाध्यायः",
+   "en": "Rasadhyaya",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "RASARNAVA",
+   "sa": "रसार्णवः",
+   "en": "Rasarnava",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "RASAMANJARI",
+   "sa": "रसमञ्जरी",
+   "en": "Rasamanjari",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "RASENDRACUDAMANI",
+   "sa": "रसेन्द्रचूडामणिः",
+   "en": "Rasendracudamani",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "RASAPRAKASASUDHAKARA",
+   "sa": "रसप्रकाशसुधाकरः",
+   "en": "Rasaprakasasudhakara",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "RASAVAISHESHIKASUTRA",
+   "sa": "रसवैशेषिकसूत्रम्",
+   "en": "Rasavaisheshika Sutram",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
+   "code": "KP",
+   "sa": "कृषिपराशरः",
+   "en": "Kṛṣiparāśara",
+   "group": "Vrikshayurveda",
+   "flat": true
+  },
+  {
+   "code": "SV",
+   "sa": "वृक्षायुर्वेदः",
+   "en": "Surapāla's Vṛkṣāyurveda",
+   "group": "Vrikshayurveda",
+   "flat": true
+  },
+  {
+   "code": "KAMASUTRA",
+   "sa": "कामसूत्रम्",
+   "en": "Kamasutra",
+   "group": "Complementary",
+   "flat": false
+  },
+  {
+   "code": "BOWER",
+   "sa": "बावरपाण्डुलिपिः",
+   "en": "Bower Manuscript",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "VAIDYAJIVANA",
+   "sa": "वैद्यजीवनम्",
+   "en": "Vaidyajivana",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "AYURVEDAMAHODADHI",
+   "sa": "आयुर्वेदमहोदधिः",
+   "en": "Ayurvedamahodadhi",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "YOGASHATAKA",
+   "sa": "योगशतकम्",
+   "en": "Yogashataka",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "VAIDYAVATAMSAH",
+   "sa": "वैद्यावतंसः",
+   "en": "Vaidyavatamsah",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "AYURVEDASAUKHYAM",
+   "sa": "आयुर्वेद सौख्यम्",
+   "en": "Ayurveda Saukhyam",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "AJIRNAMANJARI",
+   "sa": "अजीर्णमञ्जरी",
+   "en": "Ajirnamanjari",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "KASHYAPA",
+   "sa": "काश्यपसंहिता",
+   "en": "Kashyapa Samhita",
+   "group": "Others",
+   "flat": false
+  },
+  {
+   "code": "BHELA",
+   "sa": "भेलसंहिता",
+   "en": "Bhela Samhita",
+   "group": "Others",
+   "flat": false
+  },
+  {
+   "code": "AYURVEDASUTRAM",
+   "sa": "आयुर्वेदसूत्रम्",
+   "en": "Ayurveda Sutram",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "ANJANANIDANAM",
+   "sa": "अञ्जननिदानम्",
+   "en": "Anjana Nidanam",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "RAJAMARTANDAH",
+   "sa": "राजमार्तण्डः",
+   "en": "Rajamartanda",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "VAIDYAMANORAMA",
+   "sa": "वैद्यमनोरमा",
+   "en": "Vaidyamanorama",
+   "group": "Others",
+   "flat": true
+  }
+ ]
+}

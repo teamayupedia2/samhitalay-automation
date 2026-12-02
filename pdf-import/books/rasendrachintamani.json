@@ -1,0 +1,14 @@
+{
+  "samhita": "Rasendracintamani",
+  "samhitaSanskrit": "रसेन्द्रचिन्तामणिः",
+  "samhitaCode": "RASENDRACINTAMANI",
+  "source": "Rasendrachintamani, Bhashatika (Baladevaprasad Mishra), Shri Venkateshwar Press, Mumbai, Samvat 1981",
+  "translationLanguage": "Hindi",
+  "translationAuthor": "Baladevaprasad Mishra",
+  "docId": "chapter-RASENDRACINTAMANI-{ch:02d}",
+  "shlokaId": "RCM.{ch}.{v}",
+  "citation": "र.चि. {ch}.{v}",
+  "chapterTitle": "Adhyaya {ch}",
+  "writeHeadings": false,
+  "pdf": "pdfs/rasendrachintamani.pdf"
+}

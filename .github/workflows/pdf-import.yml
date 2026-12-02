@@ -1,0 +1,133 @@
+name: PDF import (OCR -> Sanity)
+
+# Separate from the daily AI jobs: it only creates chapters (mula + the book's own commentary + page pictures).
+# The daily job then enriches a chapter only AFTER a reviewer approves it on the review site ("PDF review" tab),
+# because job/settings.env has CHAPTER_FILTER set that way.
+#
+# Fully automatic:
+#   - runs when you add or change a PDF in pdf-import/pdfs/ or a line in pdf-import/links.txt
+#   - runs every 6 hours to continue unfinished books (progress is cached, quota stops are fine)
+#   - or press "Run workflow" and paste a link (Internet Archive etc.) + the book name
+# When every page of a book is read it builds the chapters and pushes them to Sanity as AUTO_PUSH says
+# (pdf-import/settings.env: off | draft | live). Download report.txt + chapter JSON from the run's Artifacts.
+
+on:
+  push:
+    paths: ["pdf-import/pdfs/**", "pdf-import/books/**", "pdf-import/links.txt"]
+  schedule:
+    - cron: "15 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Link to a book to add now (Internet Archive page, Google Drive, direct PDF). Optional"
+        default: ""
+      name:
+        description: "Name of that book, e.g. Rasendra Chintamani (needed with the link)"
+        default: ""
+      language:
+        description: "Language of the commentary in that book"
+        default: "Hindi"
+      code:
+        description: "Book code from your Studio list (optional; empty = found by name)"
+        default: ""
+      books:
+        description: "Only these books (comma separated names from pdf-import/books/). Empty = all"
+        default: ""
+      auto_push:
+        description: "Override AUTO_PUSH for this run"
+        type: choice
+        default: ""
+        options: ["", off, draft, live]
+      max_pages:
+        description: "Pages to OCR in this run (e.g. 5 for a test). Empty = settings.env value"
+        default: ""
+      status_only:
+        description: "Only print status, do no OCR"
+        type: boolean
+        default: false
+
+concurrency:
+  group: pdf-import          # own queue: a long OCR run must not make the daily jobs' runs wait or get dropped
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    defaults:
+      run:
+        working-directory: pdf-import
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+      # Optional secret PDF_GEMINI_API_KEYS: keys from a different Google project than the daily jobs use,
+      # so OCR and the daily jobs do not share one quota. Falls back to GEMINI_API_KEYS.
+      GEMINI_API_KEYS: ${{ secrets.PDF_GEMINI_API_KEYS || secrets.GEMINI_API_KEYS }}
+      # optional messages when a book is fully read / pushed (leave the secrets out and nothing is sent)
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      N8N_WEBHOOK_URL: ${{ secrets.N8N_WEBHOOK_URL }}
+      N8N_WEBHOOK_SECRET: ${{ secrets.N8N_WEBHOOK_SECRET }}
+      REVIEW_URL: ${{ vars.REVIEW_URL }}       # your review site, e.g. https://samhita-review.pages.dev
+      CACHE_DIR: ${{ github.workspace }}/.pdf_cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pdf-import/requirements.txt
+      - run: pip install -r requirements.txt
+
+      - name: Offline tests
+        run: python tests/test_assemble.py && python tests/test_auto.py
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: .pdf_cache
+          key: pdfcache-${{ github.run_id }}
+          restore-keys: pdfcache-
+
+      - name: Add the book from the link box
+        if: ${{ inputs.url != '' }}
+        env:
+          BOOK_URL: ${{ inputs.url }}
+          BOOK_NAME: ${{ inputs.name }}
+          BOOK_LANG: ${{ inputs.language }}
+          BOOK_CODE: ${{ inputs.code }}
+        run: python pdf_import.py add --name "$BOOK_NAME" --url "$BOOK_URL" --language "$BOOK_LANG" --code "$BOOK_CODE"
+
+      - name: Status before
+        run: python pdf_import.py status
+
+      - name: OCR, assemble, push
+        if: ${{ !inputs.status_only }}
+        env:
+          AUTO_PUSH: ${{ inputs.auto_push }}
+          PDF_MAX_PAGES_PER_RUN: ${{ inputs.max_pages }}
+          ONLY_BOOKS: ${{ inputs.books }}
+        run: python pdf_import.py auto --books "$ONLY_BOOKS"
+
+      - uses: actions/cache/save@v4
+        if: always()
+        with:
+          path: .pdf_cache
+          key: pdfcache-${{ github.run_id }}
+
+      - name: Status after
+        if: always()
+        run: python pdf_import.py status
+
+      - name: Reports and chapter files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdf-import-results
+          if-no-files-found: ignore
+          path: |
+            .pdf_cache/status.md
+            .pdf_cache/*/report.txt
+            .pdf_cache/*/chapters/
+            .pdf_cache/*/granth-info.json
+            .pdf_cache/*/granth-info.md
+            .pdf_cache/*/backups/

@@ -1,0 +1,44 @@
+name: Samhita translations (teekas and extra languages)
+
+# Translates teekas (commentaries) and adds extra languages to verses. Settings: job/settings.env
+# Drafts appear on the review site, "Translations" screen.
+
+on:
+  schedule:
+    - cron: "30 3 * * *"       # UTC (India = +5:30): 09:00 and 21:00 IST. Delete a line to run less often.
+    - cron: "30 15 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "What to translate"
+        type: choice
+        options: [both, teeka, verses]
+        default: both
+
+concurrency:
+  group: samhita-ai            # shared with daily.yml so the two never compete for the same API quota
+  cancel-in-progress: false
+
+jobs:
+  translate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      DEEPSEEK_API_KEYS: ${{ secrets.DEEPSEEK_API_KEYS }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+
+      - name: Teekas
+        if: ${{ inputs.mode != 'verses' }}
+        run: python job/translate_daily.py --mode teeka
+
+      - name: Extra languages for verses
+        if: ${{ !cancelled() && inputs.mode != 'teeka' }}
+        run: python job/translate_daily.py --mode verses

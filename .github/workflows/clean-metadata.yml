@@ -1,0 +1,26 @@
+name: Clean AI/model names from Sanity (one-time)
+
+# Manual only. Run once with apply = false to see what would change, then again with apply = true.
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "Really write the changes? (false = dry run, only shows what would change)"
+        type: boolean
+        default: false
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Clean
+        run: python job/clean_metadata.py ${{ inputs.apply && '--apply' || '' }}

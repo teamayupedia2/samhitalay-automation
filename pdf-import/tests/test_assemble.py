@@ -1,0 +1,161 @@
+"""Offline tests (no network): python tests/test_assemble.py"""
+import json, sys, tempfile
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import pdf_import as m
+import catalog
+
+m.load_book("rasendrachintamani")
+pages = [
+    {"_page": 1, "blocks": [
+        {"kind": "other", "text": "front matter", "number": None},
+        {"kind": "chapter_title", "text": "प्रथमोऽध्यायः", "number": 1},
+        {"kind": "section_heading", "text": "अथ मंगलम्"},
+        {"kind": "mula", "text": "नमः शिवाय । शान्ताय ॥", "number": 1},
+        {"kind": "tika", "text": "शिव को नमस्कार", "number": 1},
+        {"kind": "mula", "text": "अथ ग्रन्थ-", "number": None}]},
+    {"_page": 2, "blocks": [
+        {"kind": "mula", "text": "आरम्भः । सिद्ध्यै", "number": 2},
+        {"kind": "tika", "text": "ग्रन्थ का", "number": None}]},
+    {"_page": 3, "blocks": [
+        {"kind": "tika", "text": "आरम्भ", "number": 2},
+        {"kind": "mula", "text": "तृतीयः श्लोकः ॥ ४ ॥", "number": None},   # number left inside text, and verse 3 missing
+        {"kind": "colophon", "text": "इति प्रथमोऽध्यायः ॥ १ ॥"}]},
+]
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); (d / "pages").mkdir()
+    for p in pages:
+        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False))
+    ch = m.assemble(d / "pages", d / "chapters", d / "report.txt")
+    v = ch[0]["verses"]
+    assert len(ch) == 1 and [x["number"] for x in v] == [1, 2, 4], v
+    assert v[1]["mula"] == "अथ ग्रन्थआरम्भः । सिद्ध्यै", v[1]["mula"]      # hyphen joined across the page break
+    assert v[1]["tika"] == "ग्रन्थ का आरम्भ", v[1]["tika"]              # tika continued across pages
+    assert "sequence-gap" in v[2]["flags"] and "missing-tika" in v[2]["flags"]
+    doc = m.to_sanity(ch[0], "2026-01-01T00:00:00Z")
+    assert doc["_id"] == "chapter-RASENDRACINTAMANI-01" and doc["verses"][0]["shlokaId"] == "RCM.1.1"
+    assert "modelVersion" not in json.dumps(doc)                         # no AI/model name stored
+    tr = doc["verses"][0]["translations"][0]
+    assert "auto" not in tr and "reviewStatus" not in tr and tr["text"] == "शिव को नमस्कार"   # original text, never a machine draft
+    assert "aiBatch" not in doc and doc["pdfImport"]["reviewStatus"] == "unreviewed"        # must not collide with the enrichment job
+    assert doc["verses"][0]["pdfMeta"]["pages"] == [1] and doc["verses"][1]["pdfMeta"]["pages"] == [1, 2] and doc["verses"][2]["pdfMeta"]["pages"] == [3]
+    # granth-wide values live in the granth-<CODE> document, not in every chapter and verse
+    assert not ({"samhita", "samhitaSanskrit", "sthanaName"} & set(doc)) and not any("samhitaSanskrit" in v for v in doc["verses"])
+    assert "language" not in doc["pdfImport"] and "sourceUrl" not in doc["pdfImport"] and doc["samhitaCode"]
+    doc2 = m.to_sanity(ch[0], "2026-01-01T00:00:00Z", {1: "image-aa-10x10-jpg"})
+    assert doc2["pdfImport"]["pages"][0]["image"]["asset"]["_ref"] == "image-aa-10x10-jpg"
+
+pool = m.KeyPool(["a", "b"], 6000)
+assert {pool.take()[0] for _ in range(4)} == {0, 1}
+pool.bury(0); assert all(pool.take()[0] == 1 for _ in range(3))
+# link support (no network)
+b = m.make_book("Totally New Granth", "https://x/y.pdf")
+assert b["docId"] == "chapter-TOTALLYNEWGRANTH-{ch:02d}" and b["shlokaId"] == "TNG.{ch}.{v}" and not b["inCatalog"]
+b = m.make_book("Rasendra Chintamani", "https://x/y.pdf")                       # matched to YOUR structure.ts
+assert b["samhitaCode"] == "RASENDRACINTAMANI" and b["samhitaSanskrit"] == "रसेन्द्रचिन्तामणिः" and "sthana" not in b
+b = m.make_book("Ashtanga Hridayam", "https://x/y.pdf")                          # not flat: lands in sthana 1
+assert b["samhitaCode"] == "AH" and b["sthana"] == 1
+assert m.make_book("whatever", "u", code="cs")["samhitaCode"] == "CS"
+assert m.resolve_url("https://drive.google.com/file/d/ABC/view") == "https://drive.google.com/uc?export=download&id=ABC"
+assert m.resolve_url("https://example.org/a.pdf") == "https://example.org/a.pdf"
+# page-image upload (fake Sanity, real Pillow)
+import io, os
+from PIL import Image
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); (d / "pages").mkdir()
+    Image.new("RGB", (3000, 4000), "white").save(d / "pages" / "p0002.jpg")
+    class FakeSanity:
+        sent = []
+        def upload_image(self, data, name):
+            im = Image.open(io.BytesIO(data)); FakeSanity.sent.append((name, im.width)); return "image-x-%dx%d-jpg" % im.size
+    refs = m.upload_pages(FakeSanity(), d / "pages", {1, 2})
+    assert refs == {2: "image-x-1500x2000-jpg"} and FakeSanity.sent == [("page-0002.jpg", 1500)], (refs, FakeSanity.sent)
+    assert m.upload_pages(FakeSanity(), d / "pages", {2}) == {2: "image-x-1500x2000-jpg"} and len(FakeSanity.sent) == 1   # cached, not re-uploaded
+
+# ---- meter flags reach the verses; prose is not an error; boxes are kept
+m.load_book("rasendrachintamani")
+pgs2 = [{"_page": 1, "blocks": [
+    {"kind": "chapter_title", "text": "प्रथमोऽध्यायः", "number": 1},
+    {"kind": "mula", "text": "धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः । मामकाः पाण्डवाश्चैव किमकुर्वत सञ्जय ॥", "number": 1, "box": [100, 50, 220, 950]},
+    {"kind": "mula", "text": "धर्मक्षेत्रे कुरुक्षेत्रे समता युयुत्सवः । मामकाः पाण्डवाश्चैव किमकुर्वत सञ्जय ॥", "number": 2},
+    {"kind": "mula", "text": "अथ पारदशोधनविधिः पारदं मर्दयेत् तेन शुद्धिर्भवति", "number": None},
+    {"kind": "colophon", "text": "इति प्रथमोऽध्यायः"}]}]
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); (d / "pages").mkdir()
+    (d / "pages" / "p0001.json").write_text(json.dumps(pgs2[0], ensure_ascii=False))
+    c = m.assemble(d / "pages", d / "chapters", d / "r.txt", quiet=True)[0]["verses"]
+    assert c[0]["flags"] == ["missing-tika"] and c[0]["boxes"] == [{"page": 1, "box": [100, 50, 220, 950]}], c[0]
+    assert c[1]["flags"] == ["meter-31-of-32", "missing-tika"], c[1]["flags"]
+    assert c[2]["flags"] == ["prose"] and c[2]["number"] is None, c[2]
+    doc = m.to_sanity(m.assemble(d / "pages", d / "chapters", d / "r.txt", quiet=True)[0], "t")
+    pm = doc["verses"][1]["pdfMeta"]
+    assert pm["ocrMula"] == doc["verses"][1]["mula"] and doc["verses"][0]["pdfMeta"]["boxes"][0]["box"] == [100, 50, 220, 950]
+
+    # ---- second read of flagged pages: kept only when it gives fewer flags
+    good = json.loads(json.dumps(pgs2[0])); good["blocks"][2]["text"] = pgs2[0]["blocks"][1]["text"]
+    seq = {"n": 0}
+    def fake_ocr(pool, model, src, dst, retries=6, extra="", clean=False):
+        seq["n"] += 1; assert clean and "meter-31-of-32" in extra
+        dst.write_text(json.dumps(good, ensure_ascii=False)); return "ok"
+    real = m.ocr_page; m.ocr_page = fake_ocr
+    (d / "pages" / "p0001.jpg").write_bytes(b"x")
+    tried, kept = m.retry_flagged(d / "pages", d, None, "model", 10)
+    assert (tried, kept) == (1, 1) and seq["n"] == 1
+    assert m.retry_flagged(d / "pages", d, None, "model", 10)[0] == 0          # each page is tried only once
+    bad = json.loads(json.dumps(pgs2[0])); bad["blocks"][1]["text"] = "क"      # worse read -> discarded
+    (d / "pages" / "p0001.json").write_text(json.dumps(pgs2[0], ensure_ascii=False)); (d / "retried.json").unlink()
+    m.ocr_page = lambda *a, **k: (k.get("extra") and None) or a[3].write_text(json.dumps(bad, ensure_ascii=False)) and "ok"
+    assert m.retry_flagged(d / "pages", d, None, "model", 10) == (1, 0)
+    assert json.loads((d / "pages" / "p0001.json").read_text()) == pgs2[0]
+    m.ocr_page = real
+
+# ---- push: backup, reviewer edits protected, redo
+class Fake(m.Sanity):
+    def __init__(self): self.docs = {}; self.log = []
+    def get(self, i): return self.docs.get(i)
+    def replace(self, doc): self.docs[doc["_id"]] = doc; self.log.append(doc["_id"])
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); (d / "chapters").mkdir()
+    chap = {"chapter": 1, "chapterName": "x", "verses": [{"number": 1, "mula": "नमः ॥", "tika": "", "pages": [1], "flags": []}]}
+    (d / "chapters" / "chapter-01.json").write_text(json.dumps(chap, ensure_ascii=False))
+    fk = Fake(); m.Sanity = lambda: fk
+    m.push(d / "chapters", True, False, False, None)
+    cid = "chapter-RASENDRACINTAMANI-01"; assert cid in fk.docs
+    m.push(d / "chapters", True, False, False, None); assert len(list((d / "backups").glob("*.json"))) == 1   # replaced -> backup kept
+    fk.docs[cid]["verses"][0]["pdfMeta"]["editedBy"] = "asha"
+    n = len(fk.log); m.push(d / "chapters", True, False, False, None); assert len(fk.log) == n          # edited -> never overwritten
+    fk.docs[cid]["pdfImport"]["reviewStatus"] = "rejected"
+    m.push(d / "chapters", True, False, False, None); assert len(fk.log) == n
+    m.push(d / "chapters", True, True, False, {1}); assert len(fk.log) == n + 1                       # redo path forces the replace
+
+    # redo: rejected chapter -> its page JSON is removed, remembered until pushed
+    (d / "pages").mkdir(); (d / "pages" / "p0003.json").write_text("{}")
+    fk.query = lambda q, p=None: [{"chapter": 1, "pages": [3]}]
+    os.environ.update(SANITY_PROJECT_ID="p", SANITY_TOKEN="t")
+    assert m.process_redo(d, d / "pages") == {1} and not (d / "pages" / "p0003.json").exists()
+    (d / "pages" / "p0003.json").write_text("{}")                                                      # re-read already, next run must keep it
+    assert m.process_redo(d, d / "pages") == {1} and (d / "pages" / "p0003.json").exists()
+
+# ---- book info for the public page
+import granth_info as gi
+front = {"titleSa": "रसेन्द्रचिन्तामणिः", "authors": ["Dhundhuknath"], "commentators": ["Baladevaprasad Mishra"], "publicationYear": 1924,
+         "publisher": "Venkateshwar Press", "contents": [{"number": 1, "title": "x"}], "languages": ["Sanskrit", "Hindi"]}
+info = gi.build(m.BOOK, [{"chapter": 1, "chapterName": "प्रथमः", "verses": [{"tika": "a"}, {"tika": ""}]}], front,
+                {"id": "x", "creator": "Z", "date": "1924", "rights": "Public domain"}, catalog.match("Rasendra Chintamani"), 120, "image-aa-1x1-jpg", "t")
+assert info["_id"] == "granth-RASENDRACINTAMANI" and info["stats"] == {"chapters": 1, "verses": 2, "versesWithCommentary": 1, "pdfPages": 120}
+assert info["code"] == "RASENDRACINTAMANI" and info["flat"] is True and info["commentaryLanguage"] == m.BOOK["translationLanguage"]
+assert info["group"] == "Rasa Shastra" and info["cover"]["asset"]["_ref"] == "image-aa-1x1-jpg" and info["reviewStatus"] == "unreviewed"
+assert "Baladevaprasad Mishra" in gi.card(info) and gi.archive_id("https://archive.org/details/abc123?x=1") == "abc123"
+fk = Fake(); fk.r = type("R", (), {"post": lambda *a, **k: type("X", (), {"raise_for_status": lambda s: None})()})(); fk.base = fk.ds = ""
+assert gi.save(fk, info) == "created"
+fk.docs[info["_id"]]["reviewStatus"] = "approved"; assert "refreshed" in gi.save(fk, info)             # reviewed record is never replaced
+# an unreviewed record that the weekly job already filled keeps rank / sthanas / publicPage when the importer replaces it
+fk.docs[info["_id"]].update(reviewStatus="unreviewed", rank=40, sthanas=[{"number": 1}], publicPage={"ready": False})
+assert gi.save(fk, info) == "replaced" and fk.docs[info["_id"]]["rank"] == 40 and fk.docs[info["_id"]]["publicPage"] == {"ready": False}
+
+# ---- cleanup of a tilted scan keeps working and returns a JPEG
+from PIL import ImageDraw
+im = Image.new("L", (800, 1000), 255); dr = ImageDraw.Draw(im)
+for y in range(100, 900, 40): dr.rectangle([80, y, 720, y + 12], fill=0)
+buf = io.BytesIO(); im.rotate(2, fillcolor=255).save(buf, "JPEG"); out = m.clean_image(buf.getvalue()); assert Image.open(io.BytesIO(out)).format == "JPEG"
+print("all tests passed")

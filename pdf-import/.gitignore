@@ -1,0 +1,4 @@
+.env
+.pdf_cache
+__pycache__
+out

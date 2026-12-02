@@ -1,0 +1,1262 @@
+{
+ "CS": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Charaka Samhita"
+ },
+ "SS": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Sushruta Samhita"
+ },
+ "AH": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Ashtanga Hridaya"
+ },
+ "ASHTANGA_SANGRAHA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Ashtanga Sangraha"
+ },
+ "MN": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Madhav Nidana"
+ },
+ "SG": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Sharngadhara Samhita"
+ },
+ "BHAVAPRAKASHA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Bhavaprakasha"
+ },
+ "BIJANIGHANTU": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Bijanighantu"
+ },
+ "AK": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Amarakosha"
+ },
+ "AM": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Abhidhanamanjari"
+ },
+ "ABHIDHANARATNAMALA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Abhidhanaratnamala"
+ },
+ "ASHTANGA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Ashtanga Nighantu"
+ },
+ "CAMATKARA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Camatkara Nighantu"
+ },
+ "DHANVANTARI": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Dhanvantari Nighantu"
+ },
+ "DRAVYAGUNASANGRAHA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Dravyagunasangraha"
+ },
+ "HRDUDAYADIPAKA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Hrdudayadipaka Nighantu"
+ },
+ "KD": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Kaiyadeva Nighantu"
+ },
+ "LAGHU": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Laghu Nighantu"
+ },
+ "MADANADI": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Madanadi Nighantu"
+ },
+ "MADANAPALA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Madanapala Nighantu"
+ },
+ "MADHAVADRAVYAGUNA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Madhavadravyaguna"
+ },
+ "NAMAMALA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Namamala"
+ },
+ "NIGHANTUSHESHA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Nighantushesha"
+ },
+ "PARYAYARATNAMALA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Paryayaratnamala"
+ },
+ "RAJA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Raja Nighantu"
+ },
+ "RAJAVALLABHA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rajavallabha Nighantu"
+ },
+ "SARASVATI": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Sarasvati Nighantu"
+ },
+ "SHABDACANDRIKA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Shabdacandrika"
+ },
+ "SHIVAKOSHA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Shivakosha"
+ },
+ "SHODHALA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Shodhala Nighantu"
+ },
+ "SIDDHAMANTRA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Siddhamantra"
+ },
+ "SIDDHASARA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Siddhasara Nighantu"
+ },
+ "SOUSHRUTANIGHATU": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Soushrutanighatu"
+ },
+ "VAIDIKANIGHANTU": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Vaidika Nighantu"
+ },
+ "ANANDAKANDA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Anandkanda"
+ },
+ "RRS": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasaratnasamuccaya"
+ },
+ "RRS_COMM": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasaratnasamuccaya (Comm)"
+ },
+ "RSK": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasasamketakalika"
+ },
+ "RASAHRDAYATANTRA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasahrdayatantra"
+ },
+ "RASENDRACINTAMANI": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasendracintamani"
+ },
+ "RASARATNAKARA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasaratnakara"
+ },
+ "RASADHYAYA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasadhyaya"
+ },
+ "RASARNAVA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasarnava"
+ },
+ "RASAMANJARI": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasamanjari"
+ },
+ "RASENDRACUDAMANI": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasendracudamani"
+ },
+ "RASAPRAKASASUDHAKARA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasaprakasasudhakara"
+ },
+ "RASAVAISHESHIKASUTRA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rasavaisheshika Sutram"
+ },
+ "KP": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Kṛṣiparāśara"
+ },
+ "SV": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Surapāla's Vṛkṣāyurveda"
+ },
+ "KAMASUTRA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Kamasutra"
+ },
+ "BOWER": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Bower Manuscript"
+ },
+ "VAIDYAJIVANA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Vaidyajivana"
+ },
+ "AYURVEDAMAHODADHI": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Ayurvedamahodadhi"
+ },
+ "YOGASHATAKA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Yogashataka"
+ },
+ "VAIDYAVATAMSAH": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Vaidyavatamsah"
+ },
+ "AYURVEDASAUKHYAM": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Ayurveda Saukhyam"
+ },
+ "AJIRNAMANJARI": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Ajirnamanjari"
+ },
+ "KASHYAPA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Kashyapa Samhita"
+ },
+ "BHELA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Bhela Samhita"
+ },
+ "AYURVEDASUTRAM": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Ayurveda Sutram"
+ },
+ "ANJANANIDANAM": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Anjana Nidanam"
+ },
+ "RAJAMARTANDAH": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Rajamartanda"
+ },
+ "VAIDYAMANORAMA": {
+  "public": true,
+  "author": "",
+  "authorSa": "",
+  "period": "",
+  "tradition": "",
+  "summary": {
+   "en": "",
+   "hi": "",
+   "mr": "",
+   "sa": ""
+  },
+  "commentators": [],
+  "edition": "",
+  "sourceCredit": "",
+  "license": "",
+  "cover": "",
+  "links": [],
+  "_name": "Vaidyamanorama"
+ }
+}

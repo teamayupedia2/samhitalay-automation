@@ -1,0 +1,55 @@
+name: Granth public-page info
+
+# Counts what is in Sanity for every granth (chapters, verses, coverage, languages, teekas, contents) and merges job/granth-about.json
+# (what you write yourself). Writes public-data/granth/<CODE>.json + public-data/index.json and commits them when they changed.
+# Read-only on Sanity unless "push" is ticked (then it saves the counts into each book's granth-<CODE> document, see studio/schema/structure.ts).
+
+on:
+  schedule:
+    - cron: "45 3 * * 1"        # Mondays 09:15 IST
+  workflow_dispatch:
+    inputs:
+      book:
+        description: "Only these codes, comma separated (empty = all). Use CS for a first test"
+        default: ""
+      push:
+        description: "Also save the counts into the granth-<CODE> documents in Sanity"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: granth-info
+  cancel-in-progress: false
+
+jobs:
+  info:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+      SANITY_DATASET: ${{ vars.SANITY_DATASET || 'production' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install requests
+      - name: Offline test
+        run: python tests/test_granth_info.py
+      - name: Build the info files
+        env:
+          ONLY: ${{ inputs.book }}
+          PUSH: ${{ inputs.push && '--push' || '' }}
+        run: python job/granth_info.py --book "$ONLY" $PUSH
+      - name: Commit when changed
+        if: ${{ inputs.book == '' }}
+        run: |
+          git config user.name "samhita-bot"
+          git config user.email "samhita-bot@users.noreply.github.com"
+          git add public-data
+          git diff --cached --quiet || (git commit -m "granth info: update counts" && git pull --rebase --autostash && git push)
+      - uses: actions/upload-artifact@v4
+        with: {name: granth-info, path: public-data}

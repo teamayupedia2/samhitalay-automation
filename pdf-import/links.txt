@@ -1,0 +1,5 @@
+# One book per line:   Book name | link
+# The link can be an Internet Archive page (https://archive.org/details/...), a public Google Drive file,
+# or any direct link to a PDF. Lines starting with # are ignored. Commit this file and the workflow starts.
+#
+# Rasendra Chintamani | https://archive.org/details/PUT-THE-ARCHIVE-ID-HERE

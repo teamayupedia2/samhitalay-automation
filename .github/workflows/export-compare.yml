@@ -1,0 +1,62 @@
+name: Export / compare
+
+# Manual tools (run from the Actions tab).
+#   export  : a finished book out of Sanity as JSON, Markdown and EPUB (download from the run's Artifacts)
+#   compare : two editions verse by verse (HTML report with the differences marked).
+#             A = a book name from pdf-import/books, B = sanity:CODE (what is in Sanity now)
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [export, compare]
+        default: export
+      code:
+        description: "export: Studio code of the book, e.g. RASENDRACINTAMANI"
+        default: ""
+      formats:
+        description: "export: json, md, epub (comma separated)"
+        default: "json,md,epub"
+      a:
+        description: "compare: first edition, e.g. rasendra-chintamani  or  sanity:RASENDRACINTAMANI"
+        default: ""
+      b:
+        description: "compare: second edition, e.g. sanity:RASENDRACINTAMANI"
+        default: ""
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: pdf-import
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+      CACHE_DIR: ${{ github.workspace }}/.pdf_cache
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pdf-import/requirements.txt
+      - run: pip install -r requirements.txt
+      - uses: actions/cache/restore@v4
+        with:
+          path: .pdf_cache
+          key: pdfcache-tools-${{ github.run_id }}
+          restore-keys: pdfcache-
+      - name: Export
+        if: ${{ inputs.action == 'export' }}
+        env: {CODE: "${{ inputs.code }}", FORMATS: "${{ inputs.formats }}"}
+        run: python pdf_import.py export --code "$CODE" --formats "$FORMATS" --out out
+      - name: Compare
+        if: ${{ inputs.action == 'compare' }}
+        env: {A: "${{ inputs.a }}", B: "${{ inputs.b }}"}
+        run: python pdf_import.py compare --a "$A" --b "$B" --out out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ inputs.action }}-result
+          path: pdf-import/out/

@@ -1,0 +1,7 @@
+requests
+pypdf
+pillow
+pydantic
+numpy
+google-genai
+pymupdf

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Samhita review</title>
+  <style>
+    body{font-family:system-ui,"Noto Sans Devanagari",sans-serif;margin:0;background:#f6f5f1;color:#222}
+    header{background:#7a3b10;color:#fff;padding:12px 16px;font-weight:600}
+    main{display:grid;grid-template-columns:260px 1fr;gap:16px;padding:16px;max-width:1100px;margin:auto}
+    @media(max-width:760px){main{grid-template-columns:1fr}}
+    .card{background:#fff;border-radius:8px;padding:12px;box-shadow:0 1px 3px #0002;margin-bottom:12px}
+    .item{cursor:pointer;padding:8px;border-radius:6px}.item:hover,.item.on{background:#f1e4d8}
+    small{color:#777}.flag{background:#ffe9a8;border-radius:4px;padding:1px 6px;margin-left:6px;font-size:12px}
+    pre{white-space:pre-wrap;font:inherit;margin:2px 0 10px}
+    button{padding:8px 14px;border:0;border-radius:6px;margin-right:8px;cursor:pointer;font-size:15px}
+    .ok{background:#2e7d32;color:#fff}.no{background:#c62828;color:#fff}.alt{background:#e0e0e0}
+  
+    .book{font-size:11px;letter-spacing:.06em;color:#7a3b10;font-weight:700;margin-bottom:2px}
+    .tab{background:#eee;margin:0 6px 4px 0}.tab.on{background:#7a3b10;color:#fff}
+    .err{color:#b3261e}.tag-ok{color:#2e7d32;font-weight:600}.tag-no{color:#b3261e;font-weight:600}
+    .flag.edited{background:#dcedc8}
+  
+    .login{display:flex;justify-content:center;padding:60px 16px}.login .card{width:100%;max-width:360px}
+    .login h2{margin:0}.muted{color:#777;margin:2px 0 12px}label{display:block;margin:10px 0;font-size:14px}
+    input,select{font:inherit}label input{display:block;width:100%;box-sizing:border-box;padding:9px;margin-top:4px;border:1px solid #c9b8a8;border-radius:6px;background:#fff}
+    .pw{display:flex;gap:6px;align-items:center}.pw input{flex:1}.wide{width:100%;margin:8px 0 0}
+    .nav{display:flex;justify-content:space-between;align-items:center;background:#fff;padding:8px 16px;box-shadow:0 1px 3px #0002;flex-wrap:wrap;gap:6px}
+    .who{font-size:14px}.nav button{margin:0 4px 0 0}
+    main.one{display:block;max-width:760px}
+    .search{display:block;width:100%;box-sizing:border-box;padding:8px;margin:8px 0 0;border:1px solid #c9b8a8;border-radius:6px;font:inherit}
+    .bookhead,.vhead2.click{cursor:pointer}.caret{color:#7a3b10;display:inline-block;width:14px}
+    .chitem{padding:6px 4px 6px 16px;cursor:pointer;border-radius:6px;font-size:14px}.chitem:hover{background:#f4ece4}.chitem.on{background:#ecdccb}
+    .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#bbb}.dot.unreviewed{background:#e0a100}.dot.approved{background:#2e7d32}.dot.rejected{background:#b3261e}
+    .chips{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}.chip{background:#eee;margin:0}.chip.on{background:#7a3b10;color:#fff}
+    .tools{display:flex;gap:8px;margin-bottom:6px}.tools .search{margin:0}.tools select{padding:8px;border:1px solid #c9b8a8;border-radius:6px;background:#fff}
+    .statusline{margin:8px 0}.vhead2{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px}.scores{margin-left:auto;display:flex;gap:6px}
+    .score{font-size:12px;padding:2px 8px;border-radius:10px;font-weight:600}.score.good{background:#dcedc8;color:#2e5c10}.score.mid{background:#fff0c2;color:#7a5a00}.score.low{background:#ffd9d6;color:#9c1d14}
+    .pill{font-size:11px;padding:2px 8px;border-radius:10px;background:#eee}.pill.unreviewed{background:#fff0c2}.pill.approved{background:#dcedc8}
+    .snip{color:#555;font-size:14px;white-space:pre-wrap;max-height:3.2em;overflow:hidden}.bare{margin-top:6px}
+    textarea{display:block;width:100%;box-sizing:border-box;font:inherit;padding:8px;margin:2px 0 10px;border:1px solid #c9b8a8;border-radius:6px;background:#fff}
+      .bookbox{margin:8px 0 0 6px;padding-left:8px;border-left:2px solid #ecdccb}.sthana{font-size:11px;color:#7a3b10;font-weight:700;margin:8px 0 2px 4px;letter-spacing:.03em}
+
+    main.wide{max-width:1500px;grid-template-columns:260px 1fr}
+    .pdfgrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px}@media(max-width:900px){.pdfgrid{grid-template-columns:1fr}}
+    .pdfnav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:6px}.pdfnav button{margin:0;padding:4px 12px}
+    .pdfimg{max-height:75vh;overflow:auto;border:1px solid #c9b8a8;border-radius:6px;background:#fafafa}
+    .pdfwrap{position:relative;width:100%}.pdfwrap img{width:100%;display:block;cursor:zoom-in}
+    .pdfimg.zoom .pdfwrap{width:220%}.pdfimg.zoom .pdfwrap img{cursor:zoom-out}
+    .pdfbox{position:absolute;border:2px solid #d9534f;background:rgba(217,83,79,.13);pointer-events:none;box-sizing:border-box}
+    .pdfimg.empty{padding:14px}.pdftxt textarea{margin-bottom:8px}
+    .helper{margin:0 0 8px}.helper button{margin:2px;padding:2px 9px;font-size:15px}
+    .diff del{background:#ffd9d6}.diff ins{background:#dcedc8;text-decoration:none}
+  </style>
+</head>
+<body><header>Samhita AI review</header><div id="root"></div><script type="module" src="/src/main.jsx"></script></body>
+</html>

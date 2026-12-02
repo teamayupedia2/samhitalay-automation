@@ -1,0 +1,5 @@
+.env
+.ai_cache
+__pycache__
+.pdf_cache
+backups/

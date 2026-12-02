@@ -1,0 +1,9 @@
+{
+  "_help": "Websites that have their OWN scraper. Key = domain. Put the command that runs your scraper in \"command\"; {url} {name} {language} {code} are replaced. Leave it empty until the scraper is merged into this folder. Run: python intake.py <link>",
+  "niimh.nic.in":      {"label": "NIIMH e-Samhita (Charaka, Sushruta, Madhava Nidana)", "script": "samhita_master.py",   "command": ""},
+  "ayureader.in":      {"label": "AyuReader (JSON API, many granths)",                   "script": "ayureader_master.py", "command": ""},
+  "gretil.sub.uni-goettingen.de": {"label": "GRETIL",                                    "script": "gretil_master.py",    "command": ""},
+  "textgrid.de":       {"label": "TextGrid / GRETIL",                                    "script": "textgrid_scraper.py", "command": ""},
+  "ccras.res.in":      {"label": "CCRAS e-books (login + browser needed: run on your PC, not on GitHub)", "script": "ccras_scraper.py", "command": ""},
+  "vedotpatti.in":     {"label": "Vedotpatti (Ashtanga Hridaya)",                        "script": "samhita_master.py",   "command": ""}
+}
