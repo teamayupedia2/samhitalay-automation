@@ -102,16 +102,11 @@ def read_front_matter(pool, model: str, pages_dir: Path, first: int = 8, last: i
     if not parts:
         return {}
     cfg = types.GenerateContentConfig(temperature=0, response_mime_type="application/json", response_schema=_schema())
-    delay = 5.0
-    for attempt in range(5):
-        j, key = pool.take()
-        try:
-            resp = genai.Client(api_key=key).models.generate_content(model=model, contents=parts + [PROMPT], config=cfg)
-            return json.loads(resp.text)
-        except Exception as e:
-            print(f"info: front matter read failed ({str(e)[:120]}), retry")
-            time.sleep(delay); delay = min(delay * 2, 60)
-    return {}
+    try:
+        return json.loads(pool.generate(model, parts + [PROMPT], cfg, retries=5).text)
+    except Exception as e:
+        print(f"info: front matter read failed ({str(e)[:120]})")
+        return {}
 
 
 def build(book: dict, chapters: list[dict], front: dict, archive: dict, cat: dict | None, page_count: int, cover_ref: str | None, now: str) -> dict:

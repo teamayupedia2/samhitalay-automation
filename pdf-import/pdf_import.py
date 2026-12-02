@@ -174,9 +174,17 @@ def _schema():
 
 
 class KeyPool:
-    """Rotates GEMINI_API_KEYS and keeps each key under its requests-per-minute limit."""
+    """Rotates GEMINI_API_KEYS and keeps each key under its requests-per-minute limit.
 
-    def __init__(self, keys: list[str], rpm: int):
+    Model rotation per key (quota is per model, per key): every request goes to the next key; on that key the
+    first model of the chain that still works is used. When a model's DAILY quota is used up on a key, that
+    key moves on to the next model of the chain (the other keys keep using the first one). A model that does not
+    exist (404) is dropped for everyone; an overloaded model (503 / timeout) rests for a minute for everyone.
+    """
+
+    FOREVER = float("inf")
+
+    def __init__(self, keys: list[str], rpm: int, fallbacks: list[str] | None = None):
         import threading
         self.keys, self.gap = keys, 60.0 / max(1, rpm)
         self.next_ok = [0.0] * len(keys)
@@ -184,28 +192,123 @@ class KeyPool:
         self.used = [0] * len(keys)
         self.lock = threading.Lock()
         self.i = 0
+        self.fallbacks = list(fallbacks or [])
+        self.key_model_dead: dict[tuple[int, str], float] = {}   # (key no., model) -> usable again at (inf = rest of run)
+        self.model_cool: dict[str, float] = {}                    # model -> usable again at (inf = does not exist)
+        self.stats: dict[tuple[int, str], list[int]] = {}         # (key no., model) -> [ok, failed]
+        self.cooldown = int(os.environ.get("OVERLOAD_COOLDOWN_SECONDS", "60"))
 
-    def take(self) -> tuple[int, str]:
+    # -- chain handling ------------------------------------------------------------------
+    def chain(self, primary: str) -> list[str]:
+        return [primary] + [m for m in self.fallbacks if m != primary]
+
+    def _model_for(self, j: int, chain: list[str], now: float) -> str | None:
+        for m in chain:
+            if self.key_model_dead.get((j, m), 0) > now or self.model_cool.get(m, 0) > now:
+                continue
+            return m
+        return None
+
+    def take(self, primary: str | None = None) -> tuple[int, str] | tuple[int, str, str]:
+        """No argument: (key no., key) as before. With the primary model: (key no., key, model to use on that key)."""
+        chain = self.chain(primary) if primary else None
         while True:
             with self.lock:
                 live = [j for j in range(len(self.keys)) if j not in self.dead]
                 if not live:
                     raise RuntimeError("all Gemini keys are exhausted or invalid")
                 now = time.time()
-                for _ in range(len(self.keys)):
-                    j = self.i % len(self.keys); self.i += 1
-                    if j in self.dead:
-                        continue
-                    if self.next_ok[j] <= now:
-                        self.next_ok[j] = now + self.gap
-                        self.used[j] += 1
-                        return j, self.keys[j]
-                wait = min(self.next_ok[j] for j in live) - now
+                usable = live if chain is None else [j for j in live if self._model_for(j, chain, now)]
+                if not usable:
+                    # nothing usable right now: wait out a temporary cool-down, otherwise give up
+                    waits = [t for t in self.model_cool.values() if now < t < self.FOREVER]
+                    if chain is not None and waits and any(
+                            self.key_model_dead.get((j, m), 0) <= now and self.model_cool.get(m, 0) < self.FOREVER
+                            for j in live for m in chain):
+                        wait = min(waits) - now
+                    else:
+                        raise RuntimeError("every key has used up the daily quota of every model "
+                                           f"({', '.join(chain or [])}) - run again after the quota resets")
+                else:
+                    wait = None
+                    for _ in range(len(self.keys)):
+                        j = self.i % len(self.keys); self.i += 1
+                        if j not in usable:
+                            continue
+                        if self.next_ok[j] <= now:
+                            self.next_ok[j] = now + self.gap
+                            self.used[j] += 1
+                            return (j, self.keys[j]) if chain is None else (j, self.keys[j], self._model_for(j, chain, now))
+                    wait = min(self.next_ok[j] for j in usable) - now
             time.sleep(max(0.2, wait))
 
+    # -- reporting back what happened ---------------------------------------------------------
     def bury(self, j: int):
         with self.lock:
             self.dead.add(j)
+
+    def done(self, j: int, model: str, ok: bool):
+        with self.lock:
+            self.stats.setdefault((j, model), [0, 0])[0 if ok else 1] += 1
+
+    def model_dead_on_key(self, j: int, model: str, why: str):
+        with self.lock:
+            fresh = (j, model) not in self.key_model_dead
+            self.key_model_dead[(j, model)] = self.FOREVER
+        if fresh:
+            print(f"  -- key {j + 1}/{len(self.keys)} / {model} skipped: {why}", flush=True)
+
+    def model_gone(self, model: str, why: str):
+        with self.lock:
+            fresh = self.model_cool.get(model) != self.FOREVER
+            self.model_cool[model] = self.FOREVER
+        if fresh:
+            print(f"  -- {model} dropped for all keys: {why}", flush=True)
+
+    def model_rest(self, model: str, why: str):
+        with self.lock:
+            fresh = self.model_cool.get(model, 0) < time.time()
+            if self.model_cool.get(model) != self.FOREVER:
+                self.model_cool[model] = time.time() + self.cooldown
+        if fresh:
+            print(f"  -- {model} resting {self.cooldown}s: {why}", flush=True)
+
+    def summary_lines(self) -> list[str]:
+        return [f"key {j + 1}  {m:<28} ok {ok:>4}  failed {bad:>4}" for (j, m), (ok, bad) in sorted(self.stats.items())]
+
+    # -- the one call everybody uses ------------------------------------------------------
+    def generate(self, primary: str, contents, cfg, retries: int = 6, label: str = ""):
+        """generate_content with key rotation + model rotation per key. Raises RuntimeError when nothing can work."""
+        from google import genai
+        delay = 5.0
+        last = ""
+        for attempt in range(1, retries + 1):
+            j, key, model = self.take(primary)
+            try:
+                resp = genai.Client(api_key=key).models.generate_content(model=model, contents=contents, config=cfg)
+                self.done(j, model, True)
+                return resp
+            except Exception as e:
+                self.done(j, model, False)
+                msg = " ".join(str(e).split()); low = msg.lower(); last = msg[:200]
+                code = getattr(e, "code", None)
+                if "api key not valid" in low or "permission_denied" in low or code in (401, 403):
+                    self.bury(j)
+                    continue                                          # another key, no waiting
+                if code == 404 or ("not_found" in low and "models/" in low):
+                    self.model_gone(model, "not found / retired")
+                    continue                                          # next model, no waiting
+                if (code == 429 or "resource_exhausted" in low) and ("perday" in low or "per day" in low):
+                    self.model_dead_on_key(j, model, "daily quota used")
+                    continue                                          # same key, next model
+                if code in (500, 502, 503, 504) or "unavailable" in low or "overloaded" in low or "timed out" in low or "timeout" in low:
+                    self.model_rest(model, "overloaded / timing out")
+                    continue
+                # per-minute limit or anything else: wait, then try again
+                if attempt == retries:
+                    break
+                time.sleep(delay); delay = min(delay * 2, 120)
+        raise RuntimeError(last or "no answer")
 
 
 def clean_image(data: bytes) -> bytes:
@@ -232,7 +335,6 @@ def clean_image(data: bytes) -> bytes:
 
 
 def ocr_page(pool: KeyPool, model: str, src: Path, dst: Path, retries: int = 6, extra: str = "", clean: bool = False) -> str:
-    from google import genai
     from google.genai import types
     mime = {".jpg": "image/jpeg", ".png": "image/png", ".pdf": "application/pdf"}[src.suffix]
     raw = src.read_bytes()
@@ -241,30 +343,60 @@ def ocr_page(pool: KeyPool, model: str, src: Path, dst: Path, retries: int = 6, 
     part = types.Part.from_bytes(data=raw, mime_type=mime)
     cfg = types.GenerateContentConfig(temperature=0, response_mime_type="application/json", response_schema=_schema())
     prompt = PROMPT.replace("__BOOK__", BOOK["samhita"]) + (("\n\n" + extra) if extra else "")
-    delay = 5.0
-    for attempt in range(1, retries + 1):
-        try:
-            j, key = pool.take()
-        except RuntimeError as e:
-            return f"{src.name}: FAILED ({e})"
-        try:
-            client = genai.Client(api_key=key)
-            resp = client.models.generate_content(model=model, contents=[part, prompt], config=cfg)
-            data = json.loads(resp.text)
-            data["_page"] = int(src.stem[1:])
-            data["_sha1"] = hashlib.sha1(src.read_bytes()).hexdigest()
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dst.with_suffix(".tmp")
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-            tmp.replace(dst)
-            return f"{src.name}: {len(data.get('blocks', []))} blocks"
-        except Exception as e:
-            msg = str(e)
-            if "API key not valid" in msg or "PERMISSION_DENIED" in msg:
-                pool.bury(j)
-            if attempt == retries:
-                return f"{src.name}: FAILED ({msg[:200]})"
-            time.sleep(delay); delay = min(delay * 2, 120)
+    try:
+        resp = pool.generate(model, [part, prompt], cfg, retries=retries)
+        data = json.loads(resp.text)
+    except Exception as e:
+        return f"{src.name}: FAILED ({str(e)[:200]})"
+    data["_page"] = int(src.stem[1:])
+    data["_sha1"] = hashlib.sha1(src.read_bytes()).hexdigest()
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dst.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(dst)
+    return f"{src.name}: {len(data.get('blocks', []))} blocks"
+
+
+_RESOLVED: dict[str, str] = {}
+
+
+def resolve_model(pool: KeyPool, wanted: str) -> str:
+    if pool is None:
+        return wanted
+    if wanted not in _RESOLVED:
+        _RESOLVED[wanted] = _resolve_model(pool, wanted)
+    return _RESOLVED[wanted]
+
+
+def _resolve_model(pool: KeyPool, wanted: str) -> str:
+    """Ask the API which models exist for these keys. Keep `wanted` if it is there; otherwise try
+    PDF_OCR_FALLBACK_MODELS, then the newest 'pro', then the newest 'flash'. Aborts with the real list if nothing fits."""
+    try:
+        from google import genai
+        client = genai.Client(api_key=pool.keys[0])
+        avail = [m.name.split("/", 1)[-1] for m in client.models.list()
+                 if "generateContent" in (getattr(m, "supported_actions", None) or ["generateContent"])]
+    except Exception as e:  # listing failed (network/quota): carry on with the configured name
+        print(f"ocr: could not list models ({str(e)[:120]}); using {wanted}", flush=True)
+        return wanted
+    gone = [m for m in pool.fallbacks if m not in avail]
+    if gone:
+        print(f"ocr: fallback model(s) not available for these keys, ignored: {', '.join(gone)}", flush=True)
+        pool.fallbacks = [m for m in pool.fallbacks if m in avail]
+    if wanted in avail:
+        return wanted
+    fallbacks = list(pool.fallbacks)
+    for m in fallbacks:
+        if m in avail:
+            print(f"ocr: model '{wanted}' is not available; using fallback '{m}' first", flush=True)
+            return m
+    text = [m for m in avail if m.startswith("gemini-") and not any(x in m for x in ("image", "tts", "embed", "live", "audio", "robotics", "lite", "nano"))]
+    for kind in ("pro", "flash"):
+        c = sorted((m for m in text if kind in m and "preview" not in m), key=_ver) or sorted((m for m in text if kind in m), key=_ver)
+        if c:
+            print(f"ocr: model '{wanted}' is not available; auto-picked '{c[-1]}'. Set PDF_OCR_MODEL={c[-1]} to make this permanent.", flush=True)
+            return c[-1]
+    sys.exit(f"ocr: model '{wanted}' not available and no usable Gemini model found. Available: {', '.join(sorted(avail))}")
 
 
 def make_pool(rpm: int) -> KeyPool:
@@ -272,13 +404,15 @@ def make_pool(rpm: int) -> KeyPool:
                                 or os.environ.get("GOOGLE_API_KEY") or "").split(",") if k.strip()]
     if not keys:
         sys.exit("Set GEMINI_API_KEYS")
-    return KeyPool(keys, rpm)
+    fb = [m.strip() for m in os.environ.get("PDF_OCR_FALLBACK_MODELS", "").split(",") if m.strip()]
+    return KeyPool(keys, rpm, fb)
 
 
 def run_ocr(pages_dir: Path, model: str, workers: int, first: int, last: int | None, redo: bool, rpm: int,
             max_pages: int = 0, pool: KeyPool | None = None) -> int:
     """Returns the number of pages that failed in this run."""
     pool = pool or make_pool(rpm)
+    model = resolve_model(pool, model)
     srcs = sorted(p for p in pages_dir.iterdir() if p.suffix in (".jpg", ".png", ".pdf") and p.stem.startswith("p"))
     todo = []
     for s in srcs:
@@ -291,6 +425,7 @@ def run_ocr(pages_dir: Path, model: str, workers: int, first: int, last: int | N
         todo.append((s, dst))
     if max_pages:
         todo = todo[:max_pages]
+    print(f"ocr: models per key, in order: {pool.chain(model)}", flush=True)
     print(f"ocr: {len(todo)} pages with {model}, {len(pool.keys)} key(s), {rpm} req/min/key, {workers} parallel", flush=True)
     failed = 0
     with cf.ThreadPoolExecutor(workers) as ex:
@@ -772,6 +907,7 @@ def _flag_total(chs: list[dict]) -> int:
 
 
 def retry_flagged(pages_dir: Path, out: Path, pool: KeyPool, model: str, limit: int) -> tuple[int, int]:
+    model = resolve_model(pool, model)
     """Second read of pages whose verses were flagged: cleaned image + a hint about the problem. The new read is kept
     only when the whole book ends up with fewer flags. Each page is tried once. Returns (tried, kept)."""
     marker = out / "retried.json"
@@ -839,6 +975,7 @@ def process_redo(out: Path, pages_dir: Path) -> set[int]:
 
 def _info_step(name: str, pdf: Path, pages_dir: Path, out: Path, chapters: list[dict], pool: KeyPool, model: str, mode: str) -> str:
     import granth_info as gi
+    model = resolve_model(pool, model)
     now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     cf, af = out / "front.json", out / "archive.json"
     archive = json.loads(af.read_text()) if af.exists() else gi.archive_record(BOOK.get("url", ""))
@@ -874,6 +1011,8 @@ def write_summary(rows: list[dict], pool: KeyPool | None):
         lines.append(f"| {r['book']} | {r.get('done', 0)}/{r.get('total', '?')} | {r.get('flagged', '-')} | {r.get('retry', '-')} | {r.get('pushed', '-')} | {r.get('info', '-')} |")
     if pool:
         lines += ["", f"Gemini requests this run: **{sum(pool.used)}** ({', '.join(f'key {i + 1}: {u}' for i, u in enumerate(pool.used))})"]
+        if pool.stats:
+            lines += ["", "Per key / model (ok, failed):", ""] + [f"- {l}" for l in pool.summary_lines()]
     text = "\n".join(lines)
     print("\n" + text)
     Path(os.environ.get("CACHE_DIR", ".pdf_cache")).mkdir(parents=True, exist_ok=True)
