@@ -572,6 +572,22 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
     ch = None
     mula_buf, mula_pages, mula_boxes, tika_buf, heading = "", [], [], "", None
     issues: list[str] = []
+    # Books without numbered adhyayas (formularies: prakarana / kalpana headings): when NOT ONE chapter title carries a
+    # number, the titles are numbered 1, 2, 3 ... in reading order and the real title stays as the chapter name.
+    # Force it with PDF_AUTO_NUMBER=1 or "autoNumber": true in the book file.
+    auto_number = os.environ.get("PDF_AUTO_NUMBER") == "1" or bool(BOOK.get("autoNumber"))
+    if not auto_number:
+        titles = numbered = 0
+        for pj in pages:
+            for raw in json.loads(pj.read_text(encoding="utf-8")).get("blocks", []):
+                b = _normalise_block(raw)
+                if b["kind"] == "chapter_title":
+                    titles += 1
+                    numbered += _chapter_number(b["text"], b.get("number")) is not None
+        if titles and not numbered:
+            auto_number = True
+            print(f"assemble: none of the {titles} chapter titles has a number; numbering them 1..{titles} in reading order", flush=True)
+    auto_n = 0
 
     def flush_unnumbered(where: str):
         nonlocal mula_buf, tika_buf, mula_pages, mula_boxes
@@ -591,6 +607,8 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             kind, text, num = b["kind"], b["text"], b.get("number")
             if kind == "chapter_title":
                 n = _chapter_number(text, num)
+                if n is None and auto_number:
+                    auto_n += 1; n = auto_n
                 if n is None:
                     issues.append(f"p{pno}: chapter title without number: {text}"); continue
                 flush_unnumbered("chapter title")
@@ -1153,6 +1171,10 @@ def auto(args) -> int:
             tried, kept = retry_flagged(pages_dir, out, pool, args.model, int(os.environ.get("PDF_RETRY_MAX_PAGES", "40")))
             row["retry"] = f"{tried} ({kept})"
         chapters = assemble(pages_dir, chapters_dir, out / "report.txt")
+        if not chapters:
+            print(f"[{name}] no chapters could be built from the OCR text (no chapter headings recognised); see report.txt. Other books continue.")
+            row.update(flagged=0, pushed="no chapters"); problems += 1
+            continue
         row["flagged"] = sum(c["flagged"] for c in chapters)
         flag_note = f"{len(chapters)} chapters, {sum(c['verseCount'] for c in chapters)} verses, {row['flagged']} flagged"
         if not (out / "notified_ocr").exists():
@@ -1172,9 +1194,13 @@ def auto(args) -> int:
             if marker.exists() and marker.read_text().strip() == f"{mode}:{digest}":
                 print(f"[{name}] already pushed ({mode}), nothing changed"); row["pushed"] = "up to date"
             else:
-                push(chapters_dir, True, False, mode == "draft", None)
-                marker.write_text(f"{mode}:{digest}"); row["pushed"] = mode
-                notify.send(f"✅ {BOOK['samhita']}: {len(chapters)} chapters sent to Sanity ({mode})." + (f" Review: {review}" if review else ""))
+                try:
+                    push(chapters_dir, True, False, mode == "draft", None)
+                except SystemExit as e:                       # one book's push problem must not stop the other books
+                    print(f"[{name}] push failed: {e}"); row["pushed"] = "failed"; problems += 1
+                else:
+                    marker.write_text(f"{mode}:{digest}"); row["pushed"] = mode
+                    notify.send(f"✅ {BOOK['samhita']}: {len(chapters)} chapters sent to Sanity ({mode})." + (f" Review: {review}" if review else ""))
     if problems:
         notify.send(f"⚠️ PDF import: {problems} page(s) could not be read this run (quota or errors). The next run retries them.")
     write_summary(rows, pool)
