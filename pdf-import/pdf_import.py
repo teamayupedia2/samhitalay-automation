@@ -197,6 +197,8 @@ class KeyPool:
         self.model_cool: dict[str, float] = {}                    # model -> usable again at (inf = does not exist)
         self.stats: dict[tuple[int, str], list[int]] = {}         # (key no., model) -> [ok, failed]
         self.cooldown = int(os.environ.get("OVERLOAD_COOLDOWN_SECONDS", "60"))
+        self.key_avail: dict[int, set] = {}      # key no. -> model names that key can use (filled by probe())
+        self.key_report: list[str] = []         # one line per key, for the log and the run summary
         self._clients: dict[int, object] = {}   # one long-lived client per key (a temporary Client closes itself when garbage-collected)
 
     def client(self, j: int):
@@ -205,6 +207,48 @@ class KeyPool:
             if j not in self._clients:
                 self._clients[j] = genai.Client(api_key=self.keys[j])
             return self._clients[j]
+
+    # -- checking every key once, at the start --------------------------------------------
+    _AUTH_WORDS = ("401", "403", "UNAUTHENTICATED", "PERMISSION_DENIED", "API key not valid", "API_KEY_INVALID", "service account")
+
+    def probe(self):
+        """Lists the models of EVERY key (no limit on the number of keys; listing does not use generation quota).
+        Invalid keys are left out for the whole run; each valid key remembers which models it can really use."""
+        def one(j):
+            try:
+                names = {m.name.split("/", 1)[-1] for m in self.client(j).models.list()
+                         if "generateContent" in (getattr(m, "supported_actions", None) or ["generateContent"])}
+                return j, names, ""
+            except Exception as e:
+                return j, None, " ".join(str(e).split())[:150]
+        with cf.ThreadPoolExecutor(min(16, max(1, len(self.keys)))) as ex:
+            res = list(ex.map(one, range(len(self.keys))))
+        good = 0
+        print(f"keys: {len(self.keys)} loaded", flush=True)
+        for j, names, err in res:
+            if names is not None:
+                self.key_avail[j] = names; good += 1
+                line = f"key {j + 1}: valid, {len(names)} models listed"
+            elif any(w.lower() in err.lower() for w in self._AUTH_WORDS):
+                self.bury(j)
+                line = f"key {j + 1}: INVALID, not used ({err})"
+            else:
+                line = f"key {j + 1}: could not be checked ({err}); will be tried anyway"
+                good += 1
+            self.key_report.append(line); print("  " + line, flush=True)
+        print(f"keys: {good} usable, {len(self.keys) - good} invalid", flush=True)
+
+    def apply_availability(self, models: list[str]):
+        """Per key: a model the key cannot use is skipped on THAT key only; the other keys still use it."""
+        for j, avail in sorted(self.key_avail.items()):
+            if j in self.dead:
+                continue
+            missing = [m for m in models if m not in avail]
+            for m in missing:
+                self.key_model_dead[(j, m)] = self.FOREVER
+            if missing:
+                line = f"key {j + 1}: cannot use {', '.join(missing)} (skipped on this key only)"
+                self.key_report.append(line); print("  " + line, flush=True)
 
     # -- chain handling ------------------------------------------------------------------
     def chain(self, primary: str) -> list[str]:
@@ -324,7 +368,8 @@ class KeyPool:
                     self.bury(j)
                     continue                                          # another key, no waiting
                 if code == 404 or ("not_found" in low and "models/" in low):
-                    self.model_gone(model, "not found / retired")
+                    self.key_model_dead[(j, model)] = self.FOREVER
+                    print(f"  -- key {j + 1}/{len(self.keys)} / {model} not found on this key; skipped on this key only", flush=True)
                     continue                                          # next model, no waiting
                 if (code == 429 or "resource_exhausted" in low) and ("perday" in low or "per day" in low):
                     self.model_dead_on_key(j, model, "daily quota used")
@@ -400,29 +445,37 @@ def _resolve_model(pool: KeyPool, wanted: str) -> str:
     """Ask the API which models exist for these keys. Keep `wanted` if it is there; otherwise try
     PDF_OCR_FALLBACK_MODELS, then the newest 'pro', then the newest 'flash'. Aborts with the real list if nothing fits."""
     try:
-        from google import genai
-        client = genai.Client(api_key=pool.keys[0])
-        avail = [m.name.split("/", 1)[-1] for m in client.models.list()
-                 if "generateContent" in (getattr(m, "supported_actions", None) or ["generateContent"])]
+        if pool.key_avail:      # every valid key was checked in probe(): a model counts if ANY key has it
+            avail = sorted(set().union(*[a for j, a in pool.key_avail.items() if j not in pool.dead]))
+            if not avail:
+                raise RuntimeError("no valid key")
+        else:
+            from google import genai
+            client = genai.Client(api_key=pool.keys[0])
+            avail = [m.name.split("/", 1)[-1] for m in client.models.list()
+                     if "generateContent" in (getattr(m, "supported_actions", None) or ["generateContent"])]
     except Exception as e:  # listing failed (network/quota): carry on with the configured name
         print(f"ocr: could not list models ({str(e)[:120]}); using {wanted}", flush=True)
         return wanted
     gone = [m for m in pool.fallbacks if m not in avail]
     if gone:
-        print(f"ocr: fallback model(s) not available for these keys, ignored: {', '.join(gone)}", flush=True)
+        print(f"ocr: fallback model(s) not available on ANY key, ignored: {', '.join(gone)}", flush=True)
         pool.fallbacks = [m for m in pool.fallbacks if m in avail]
     if wanted in avail:
+        pool.apply_availability(pool.chain(wanted))
         return wanted
     fallbacks = list(pool.fallbacks)
     for m in fallbacks:
         if m in avail:
             print(f"ocr: model '{wanted}' is not available; using fallback '{m}' first", flush=True)
+            pool.apply_availability(pool.chain(m))
             return m
     text = [m for m in avail if m.startswith("gemini-") and not any(x in m for x in ("image", "tts", "embed", "live", "audio", "robotics", "lite", "nano"))]
     for kind in ("pro", "flash"):
         c = sorted((m for m in text if kind in m and "preview" not in m), key=_ver) or sorted((m for m in text if kind in m), key=_ver)
         if c:
             print(f"ocr: model '{wanted}' is not available; auto-picked '{c[-1]}'. Set PDF_OCR_MODEL={c[-1]} to make this permanent.", flush=True)
+            pool.apply_availability(pool.chain(c[-1]))
             return c[-1]
     sys.exit(f"ocr: model '{wanted}' not available and no usable Gemini model found. Available: {', '.join(sorted(avail))}")
 
@@ -433,7 +486,9 @@ def make_pool(rpm: int) -> KeyPool:
     if not keys:
         sys.exit("Set GEMINI_API_KEYS")
     fb = [m.strip() for m in os.environ.get("PDF_OCR_FALLBACK_MODELS", "").split(",") if m.strip()]
-    return KeyPool(keys, rpm, fb)
+    pool = KeyPool(keys, rpm, fb)
+    pool.probe()
+    return pool
 
 
 def run_ocr(pages_dir: Path, model: str, workers: int, first: int, last: int | None, redo: bool, rpm: int,
@@ -454,7 +509,9 @@ def run_ocr(pages_dir: Path, model: str, workers: int, first: int, last: int | N
     if max_pages:
         todo = todo[:max_pages]
     print(f"ocr: models per key, in order: {pool.chain(model)}", flush=True)
-    print(f"ocr: {len(todo)} pages with {model}, {len(pool.keys)} key(s), {rpm} req/min/key, {workers} parallel", flush=True)
+    live_keys = len([j for j in range(len(pool.keys)) if j not in pool.dead])
+    workers = max(workers, min(live_keys, int(os.environ.get("PDF_OCR_MAX_WORKERS", "24"))))   # at least one request in flight per usable key
+    print(f"ocr: {len(todo)} pages with {model}, {live_keys} usable key(s) of {len(pool.keys)}, {rpm} req/min/key, {workers} parallel", flush=True)
     failed = 0
     with cf.ThreadPoolExecutor(workers) as ex:
         for msg in ex.map(lambda t: ocr_page(pool, model, *t), todo):
@@ -1049,6 +1106,8 @@ def write_summary(rows: list[dict], pool: KeyPool | None):
     for r in rows:
         lines.append(f"| {r['book']} | {r.get('done', 0)}/{r.get('total', '?')} | {r.get('flagged', '-')} | {r.get('retry', '-')} | {r.get('pushed', '-')} | {r.get('info', '-')} |")
     if pool:
+        if pool.key_report:
+            lines += ["", f"Keys loaded: **{len(pool.keys)}**"] + [f"- {l}" for l in pool.key_report]
         lines += ["", f"Gemini requests this run: **{sum(pool.used)}** ({', '.join(f'key {i + 1}: {u}' for i, u in enumerate(pool.used))})"]
         if pool.stats:
             lines += ["", "Per key / model (ok, failed):", ""] + [f"- {l}" for l in pool.summary_lines()]
