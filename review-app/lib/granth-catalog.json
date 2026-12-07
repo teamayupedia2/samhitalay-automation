@@ -983,6 +983,13 @@
      "en": "Rasavaisheshika Sutram",
      "flat": true,
      "sthanas": {}
+    },
+    {
+     "code": "PARADSAMHITA",
+     "sa": "पारदसंहिता",
+     "en": "Parad Samhita",
+     "flat": true,
+     "sthanas": {}
     }
    ]
   },
@@ -1238,6 +1245,13 @@
        "Adhyaya"
       ]
      }
+    },
+    {
+     "code": "SAHASTRAYOGAM",
+     "sa": "सहस्रयोगम्",
+     "en": "Sahasrayogam",
+     "flat": true,
+     "sthanas": {}
     }
    ]
   }

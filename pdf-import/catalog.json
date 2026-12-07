@@ -330,6 +330,13 @@
    "flat": true
   },
   {
+   "code": "PARADSAMHITA",
+   "sa": "पारदसंहिता",
+   "en": "Parad Samhita",
+   "group": "Rasa Shastra",
+   "flat": true
+  },
+  {
    "code": "KP",
    "sa": "कृषिपराशरः",
    "en": "Kṛṣiparāśara",
@@ -438,6 +445,13 @@
    "code": "VAIDYAMANORAMA",
    "sa": "वैद्यमनोरमा",
    "en": "Vaidyamanorama",
+   "group": "Others",
+   "flat": true
+  },
+  {
+   "code": "SAHASTRAYOGAM",
+   "sa": "सहस्रयोगम्",
+   "en": "Sahasrayogam",
    "group": "Others",
    "flat": true
   }

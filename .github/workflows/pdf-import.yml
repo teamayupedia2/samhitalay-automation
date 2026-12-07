@@ -6,7 +6,7 @@ name: PDF import (OCR -> Sanity)
 #
 # Fully automatic:
 #   - runs when you add or change a PDF in pdf-import/pdfs/ or a line in pdf-import/links.txt
-#   - runs every 6 hours to continue unfinished books (progress is cached, quota stops are fine)
+#   - runs once a day after the free Gemini quota resets, to continue unfinished books (progress is cached, quota stops are fine)
 #   - or press "Run workflow" and paste a link (Internet Archive etc.) + the book name
 # When every page of a book is read it builds the chapters and pushes them to Sanity as AUTO_PUSH says
 # (pdf-import/settings.env: off | draft | live). Download report.txt + chapter JSON from the run's Artifacts.
@@ -15,7 +15,9 @@ on:
   push:
     paths: ["pdf-import/pdfs/**", "pdf-import/books/**", "pdf-import/links.txt"]
   schedule:
-    - cron: "15 */6 * * *"
+    # Free Gemini quotas reset at midnight Pacific time (about 13:30 IST). One run a few hours after the reset uses the whole
+    # day's quota; extra runs the same day only find it used up. (Run 'Run workflow' by hand whenever you like.)
+    - cron: "30 9 * * *"
   workflow_dispatch:
     inputs:
       url:

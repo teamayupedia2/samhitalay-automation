@@ -229,9 +229,9 @@ class KeyPool:
                 usable = live if chain is None else [j for j in live if self._model_for(j, chain, now)]
                 if not usable:
                     # nothing usable right now: wait out a temporary cool-down, otherwise give up
-                    waits = [t for t in self.model_cool.values() if now < t < self.FOREVER]
+                    waits = [t for t in list(self.model_cool.values()) + list(self.key_model_dead.values()) if now < t < self.FOREVER]
                     if chain is not None and waits and any(
-                            self.key_model_dead.get((j, m), 0) <= now and self.model_cool.get(m, 0) < self.FOREVER
+                            self.key_model_dead.get((j, m), 0) < self.FOREVER and self.model_cool.get(m, 0) < self.FOREVER
                             for j in live for m in chain):
                         wait = min(waits) - now
                     else:
@@ -273,6 +273,15 @@ class KeyPool:
         if fresh:
             print(f"  -- {model} dropped for all keys: {why}", flush=True)
 
+    def model_rest_on_key(self, j: int, model: str, why: str):
+        with self.lock:
+            until = time.time() + self.cooldown
+            fresh = self.key_model_dead.get((j, model), 0) < time.time()
+            if self.key_model_dead.get((j, model)) != self.FOREVER:
+                self.key_model_dead[(j, model)] = until
+        if fresh:
+            print(f"  -- key {j + 1}/{len(self.keys)} / {model} resting {self.cooldown}s: {why}", flush=True)
+
     def model_rest(self, model: str, why: str):
         with self.lock:
             fresh = self.model_cool.get(model, 0) < time.time()
@@ -293,6 +302,18 @@ class KeyPool:
             j, key, model = self.take(primary)
             try:
                 resp = self.client(j).models.generate_content(model=model, contents=contents, config=cfg)
+                if not (getattr(resp, "text", None) or "").strip():
+                    # empty answer (safety / recitation block, cut off at max tokens ...): not a page-level dead end,
+                    # another model usually reads the same page fine
+                    try:
+                        why = str(resp.candidates[0].finish_reason)
+                    except Exception:
+                        why = str(getattr(resp, "prompt_feedback", None) or "no candidates")
+                    self.done(j, model, False)
+                    last = f"empty answer from {model} ({why[:80]})"
+                    print(f"  -- {label or 'page'}: {last}; trying another model", flush=True)
+                    self.key_model_dead[(j, model)] = time.time() + 600      # skip this key/model for 10 min, not for ever
+                    continue
                 self.done(j, model, True)
                 return resp
             except Exception as e:
@@ -309,7 +330,7 @@ class KeyPool:
                     self.model_dead_on_key(j, model, "daily quota used")
                     continue                                          # same key, next model
                 if code in (500, 502, 503, 504) or "unavailable" in low or "overloaded" in low or "timed out" in low or "timeout" in low:
-                    self.model_rest(model, "overloaded / timing out")
+                    self.model_rest_on_key(j, model, "overloaded / timing out")
                     continue
                 # per-minute limit or anything else: wait, then try again
                 if attempt == retries:
@@ -919,6 +940,8 @@ def retry_flagged(pages_dir: Path, out: Path, pool: KeyPool, model: str, limit: 
     only when the whole book ends up with fewer flags. Each page is tried once. Returns (tried, kept)."""
     marker = out / "retried.json"
     done = set(json.loads(marker.read_text())) if marker.exists() else set()
+    fails_f = out / "retry_fails.json"          # page -> how many times its second read FAILED (no answer at all)
+    fails = {int(k): v for k, v in json.loads(fails_f.read_text()).items()} if fails_f.exists() else {}
     tmp = out / "retry_tmp"; tmp.mkdir(exist_ok=True)
     chs = assemble(pages_dir, tmp / "ch", tmp / "r.txt", quiet=True)
     wanted: dict[int, set] = {}
@@ -932,16 +955,25 @@ def retry_flagged(pages_dir: Path, out: Path, pool: KeyPool, model: str, limit: 
     for pg in pages:
         src = next((s for s in (pages_dir / f"p{pg:04d}.jpg", pages_dir / f"p{pg:04d}.png", pages_dir / f"p{pg:04d}.pdf") if s.exists()), None)
         dst, new = pages_dir / f"p{pg:04d}.json", tmp / f"p{pg:04d}.json"
-        done.add(pg); marker.write_text(json.dumps(sorted(done)))
         if not src or not dst.exists():
+            done.add(pg); marker.write_text(json.dumps(sorted(done)))
             continue
         new.unlink(missing_ok=True)
         hint = ("NOTE: an earlier read of this page showed these problems: " + ", ".join(sorted(wanted[pg])) +
                 ". Look at every verse again letter by letter. Check that no verse, line or word is skipped, that each verse "
                 "ends with its number, and that conjuncts and vowel signs are exactly as printed.")
-        ocr_page(pool, model, src, new, extra=hint, clean=True)
+        msg = ocr_page(pool, model, src, new, extra=hint, clean=True)
         if not new.exists():
+            # No answer. A page lost because the daily quota ran out must NOT be marked as tried: it is read again
+            # in the next run. A page that fails twice for another reason is given up.
+            if "daily quota" in msg:
+                print(f"retry: quota used up, stopping; page {pg} and the rest wait for the next run"); break
+            fails[pg] = fails.get(pg, 0) + 1
+            fails_f.write_text(json.dumps(fails))
+            if fails[pg] >= 2:
+                done.add(pg); marker.write_text(json.dumps(sorted(done)))
             continue
+        done.add(pg); marker.write_text(json.dumps(sorted(done)))
         before, old = _flag_total(chs), dst.read_text(encoding="utf-8")
         dst.write_text(new.read_text(encoding="utf-8"), encoding="utf-8")
         after_chs = assemble(pages_dir, tmp / "ch", tmp / "r.txt", quiet=True)
@@ -1036,7 +1068,7 @@ def auto(args) -> int:
     remaining = cap or 10 ** 9                       # pages of OCR this run may still read, shared by all books
     only = [b for b in args.books.split(",") if b] or _books()
     review = os.environ.get("REVIEW_URL", "")
-    pool, problems, rows = None, 0, []
+    pool, problems, rows, gained = None, 0, [], 0
     for name in only:
         load_book(name)
         pdf = pdf_for(name)
@@ -1053,7 +1085,7 @@ def auto(args) -> int:
         before = _counts(name)[0]
         problems += run_ocr(pages_dir, args.model, args.workers, 1, None, False, args.rpm, remaining if cap else 0, pool)
         done, total = _counts(name)
-        remaining -= max(0, done - before)
+        remaining -= max(0, done - before); gained += max(0, done - before)
         row.update(done=done, total=total)
         print(f"[{name}] OCR {done}/{total} pages")
         if done < total:
@@ -1087,6 +1119,9 @@ def auto(args) -> int:
     if problems:
         notify.send(f"⚠️ PDF import: {problems} page(s) could not be read this run (quota or errors). The next run retries them.")
     write_summary(rows, pool)
+    if problems and gained:
+        print(f"ocr: {problems} page(s) failed but {gained} were read; not marking the run red (the next run retries them)")
+        return 0
     return problems
 
 
