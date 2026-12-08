@@ -22,7 +22,9 @@ def syllables(text: str) -> int:
     return len(_SYL.findall(t))
 
 
-def check_mula(text: str) -> list[str]:
+def check_mula(text: str, numbered: bool = False) -> list[str]:
+    """numbered: the verse had its closing ॥ N ॥ cut off by the OCR step (the number is stored separately), so a missing
+    final danda is expected and is not a problem."""
     flags = []
     t = (text or "").strip()
     if not t:
@@ -31,7 +33,7 @@ def check_mula(text: str) -> list[str]:
         flags.append("stray-latin")
     if any(r.search(t) for r in _ODD):
         flags.append("odd-akshara")
-    if t[-1] not in "।॥":
+    if t[-1] not in "।॥" and not numbered:
         flags.append("no-end-danda")
     n = syllables(t)
     if "।" in t or "॥" in t:

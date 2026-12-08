@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import unicodedata
 import datetime as dt
 import hashlib
 import io
@@ -60,7 +61,9 @@ _load_settings_file()
 # Book config: books/<name>.json (see rasendrachintamani.json). Loaded in main().
 # --------------------------------------------------------------------------------------------
 BOOK: dict = {}
-WRITE_HEADINGS = False   # True once {name:'heading', type:'string'} exists on the verse object in chapter.ts
+WRITE_HEADINGS = True    # the small heading above a verse is saved on the verse (field `heading`) and as chapter `sections`
+NOTES_VERSION = 2        # page JSON written by a prompt that also reads footnotes and references (older pages are read again)
+LAST = {"read": 0}       # pages read by the last run_ocr call (new + read again)
 
 
 def load_book(name: str):
@@ -71,7 +74,8 @@ def load_book(name: str):
     if not f.is_file():
         sys.exit(f"Book config not found: {f}")
     BOOK = json.loads(f.read_text(encoding="utf-8"))
-    WRITE_HEADINGS = bool(BOOK.pop("writeHeadings", False))
+    BOOK.pop("writeHeadings", None)         # old per-book switch: headings and sections are always saved now (public page groups by them)
+    WRITE_HEADINGS = True
 
 
 DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
@@ -137,16 +141,24 @@ Block kinds:
 - "tika": the commentary/translation, printed in SMALL type below the mula.
 - "colophon": a closing line starting with "इति" that ends a chapter (e.g. "इति ... नामाष्टमोऽध्यायः ॥ ८ ॥"). \
 Split it into its own block even when it is printed inside a mula block. Put the chapter number in "number".
+- "footnote": a note printed at the BOTTOM of the page under a short rule line, for example "१-दत्ते च खे गति बद्धः । २-श्चित्रम्". \
+Give ONE block per note: "text" = the note WITHOUT its leading number and dash, "number" = that note's number as an integer.
+- "reference": a citation of parallel sources printed right after a verse, for example "रसरत्नाकरसेन्द्रसारसंग्रहः ॥१४ (र० रा० प० २ र० सा० प० १) (र० रत्ना०)" \
+or a bare line in brackets such as "(र० रा० सु० र० सा० ...)". Make it its OWN block even when it is printed on the same line as the end of a verse. \
+It is never part of a mula or tika block.
 - "other": anything else (book title, front matter, tables of contents, decorations, publisher notes).
 
 Rules:
 - Do NOT include the running header (the book name and chapter number repeated at the top of each page) or the page number.
-- Copy Devanagari exactly as printed. Do not modernise, correct, or complete spellings. Keep । and ॥.
+- Copy the text exactly as printed, in the script it is printed in. Many editions print the Sanskrit in Kannada, Telugu, Malayalam or another script instead of Devanagari: then copy it in THAT script. Never mix scripts inside one block and do not transliterate yourself (the program converts the script to Devanagari afterwards). Do not modernise, correct, or complete spellings. Keep । and ॥. Verse numbers may be in the digits of the printed script.
 - Join the printed lines of a block into continuous text. Where a word is split across lines with a hyphen, join it \
 without the hyphen. If the LAST word of the page is cut with a hyphen, keep the trailing "-".
 - Verse numbers: a mula or tika block ends with "॥ N ॥" (Devanagari digits). Remove that final "॥ N ॥" from "text" \
 and put N as an integer in "number". If a block does not end with a number (it continues on the next page), "number" is null.
 - A new mula block starts wherever large type starts again after small type. Never merge mula and tika.
+- Footnote marks: a small raised number (१ २ ३ or ¹ ² ³) inside mula or tika text points to a footnote at the bottom of the page. \
+Write it as [[N]] (N in Western digits) directly after the word it follows, for example "बद्धः[[1]]". Never leave it as a plain digit. \
+Use [[N]] for footnote marks only.
 - "box": where the block sits on the page as [ymin, xmin, ymax, xmax], each 0-1000 (fractions of page height / width x 1000).
 - "startsMidBlock": true if the first block on the page continues a sentence from the previous page.
 - "printedPageNumber": the page number printed at the top (as an integer), or null.
@@ -154,12 +166,23 @@ and put N as an integer in "number". If a block does not end with a number (it c
 """
 
 
+def no_commentary(book: dict | None = None) -> bool:
+    """True for books printed WITHOUT a commentary / translation (language chosen as 'No commentary')."""
+    lang = str((book if book is not None else BOOK).get("translationLanguage") or "").strip().lower()
+    return lang in ("no commentary", "none", "no tika", "nil", "-")
+
+
+NO_TIKA_NOTE = ("IMPORTANT: this book has NO commentary and NO translation. Never use the kind \"tika\". Everything that is root text "
+                "(verses, formulas, recipes, prose instructions) is \"mula\", even when it is printed in small type or is prose "
+                "without a closing number. The name of a formula or section stays a \"section_heading\".")
+
+
 def _schema():
     from typing import Literal, Optional
     from pydantic import BaseModel
 
     class Block(BaseModel):
-        kind: Literal["chapter_title", "section_heading", "mula", "tika", "colophon", "other"]
+        kind: Literal["chapter_title", "section_heading", "mula", "tika", "colophon", "footnote", "reference", "other"]
         text: str
         number: Optional[int] = None
         box: Optional[list[int]] = None
@@ -408,6 +431,12 @@ def clean_image(data: bytes) -> bytes:
 
 
 def ocr_page(pool: KeyPool, model: str, src: Path, dst: Path, retries: int = 6, extra: str = "", clean: bool = False) -> str:
+    if dst.exists():
+        try:
+            if json.loads(dst.read_text(encoding="utf-8")).get("_manual"):
+                return f"{src.name}: kept (mapped by hand)"
+        except Exception:
+            pass
     from google.genai import types
     mime = {".jpg": "image/jpeg", ".png": "image/png", ".pdf": "application/pdf"}[src.suffix]
     raw = src.read_bytes()
@@ -415,13 +444,14 @@ def ocr_page(pool: KeyPool, model: str, src: Path, dst: Path, retries: int = 6, 
         raw, mime = clean_image(raw), "image/jpeg"
     part = types.Part.from_bytes(data=raw, mime_type=mime)
     cfg = types.GenerateContentConfig(temperature=0, response_mime_type="application/json", response_schema=_schema())
-    prompt = PROMPT.replace("__BOOK__", BOOK["samhita"]) + (("\n\n" + extra) if extra else "")
+    prompt = PROMPT.replace("__BOOK__", BOOK["samhita"]) + (("\n\n" + NO_TIKA_NOTE) if no_commentary() else "") + (("\n\n" + extra) if extra else "")
     try:
         resp = pool.generate(model, [part, prompt], cfg, retries=retries)
         data = json.loads(resp.text)
     except Exception as e:
         return f"{src.name}: FAILED ({str(e)[:200]})"
     data["_page"] = int(src.stem[1:])
+    data["_v"] = NOTES_VERSION
     data["_sha1"] = hashlib.sha1(src.read_bytes()).hexdigest()
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(".tmp")
@@ -491,11 +521,21 @@ def make_pool(rpm: int) -> KeyPool:
     return pool
 
 
+def _page_version(f: Path) -> int:
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        return NOTES_VERSION if d.get("_manual") else int(d.get("_v", 1))      # pages mapped by hand are never read again
+    except Exception:
+        return 1
+
+
 def run_ocr(pages_dir: Path, model: str, workers: int, first: int, last: int | None, redo: bool, rpm: int,
             max_pages: int = 0, pool: KeyPool | None = None) -> int:
     """Returns the number of pages that failed in this run."""
     pool = pool or make_pool(rpm)
     model = resolve_model(pool, model)
+    reread = os.environ.get("PDF_REREAD_NOTES", "on").lower() != "off"
+    old: list = []
     srcs = sorted(p for p in pages_dir.iterdir() if p.suffix in (".jpg", ".png", ".pdf") and p.stem.startswith("p"))
     todo = []
     for s in srcs:
@@ -504,8 +544,14 @@ def run_ocr(pages_dir: Path, model: str, workers: int, first: int, last: int | N
             continue
         dst = s.with_suffix(".json")
         if dst.exists() and not redo:
+            if reread and _page_version(dst) < NOTES_VERSION:
+                old.append((s, dst))
             continue
         todo.append((s, dst))
+    if old:
+        print(f"ocr: {len(old)} page(s) were read before footnotes/references were supported; they are read again after the new pages "
+              f"(PDF_REREAD_NOTES=off stops this)", flush=True)
+    todo += old                      # pages never read come first
     if max_pages:
         todo = todo[:max_pages]
     print(f"ocr: models per key, in order: {pool.chain(model)}", flush=True)
@@ -517,6 +563,7 @@ def run_ocr(pages_dir: Path, model: str, workers: int, first: int, last: int | N
         for msg in ex.map(lambda t: ocr_page(pool, model, *t), todo):
             print("  ", msg, flush=True)
             failed += "FAILED" in msg
+    LAST["read"] = len(todo) - failed
     if failed:
         print(f"ocr: {failed} page(s) failed; run the same command again, finished pages are kept")
     return failed
@@ -537,10 +584,38 @@ def _join(a: str, b: str) -> str:
 _TRAILING_NUM = re.compile(r"\s*॥\s*([0-9०-९]+)\s*॥\s*$")
 
 
+# --- script: Sanskrit text is always kept in Devanagari -----------------------------------------------------------------
+# Many editions print the Sanskrit in Kannada, Telugu, Malayalam, Gujarati, Bengali or Odia letters. These scripts have
+# the same letter layout as Devanagari, one Unicode block each, so the conversion is exact letter by letter (vowel signs,
+# virama, anusvara, visarga and digits included). Tamil is left alone (it has no letters for the aspirated/voiced sounds).
+_INDIC_BASES = (0x0980, 0x0A00, 0x0A80, 0x0B00, 0x0C00, 0x0C80, 0x0D00)       # Bengali Gurmukhi Gujarati Odia Telugu Kannada Malayalam
+_DEVA_LANGS = {"sanskrit", "hindi", "marathi", "nepali"}
+
+
+def to_devanagari(text: str) -> str:
+    out = []
+    for ch in text or "":
+        cp = ord(ch)
+        base = cp & ~0x7F
+        if base in _INDIC_BASES:
+            mapped = chr(0x0900 + (cp - base))
+            out.append(mapped if unicodedata.category(mapped) != "Cn" else ch)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def devanagari_for(kind: str, text: str) -> str:
+    """Sanskrit kinds always; the commentary only when it is in a Devanagari language (else it keeps its own script)."""
+    if kind == "tika" and str(BOOK.get("translationLanguage") or "").strip().lower() not in _DEVA_LANGS:
+        return text
+    return to_devanagari(text)
+
+
 def _normalise_block(b: dict) -> dict:
     """Safety net in case the model left '॥ १४ ॥' inside the text."""
     b = dict(b)
-    text = (b.get("text") or "").strip()
+    text = devanagari_for(b.get("kind"), (b.get("text") or "").strip())      # script first, so "॥ ೧೪ ॥" is found too
     m = _TRAILING_NUM.search(text)
     if m:
         text = text[: m.start()].rstrip()
@@ -559,9 +634,121 @@ def _chapter_number(text: str, given) -> int | None:
     return None
 
 
+# --- footnotes: the OCR step writes marks as [[N]] after the word they follow; the notes themselves are separate blocks ---
+_MARK = re.compile(r"\[\[\s*([0-9०-९]+)\s*\]\]")
+_SUPRUN = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
+_SUPMAP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+_TOK = re.compile("\u27e6(\\d+)\\.(\\d+)\u27e7")          # internal token: page.number
+_NOTE_HEAD = re.compile(r"^\s*([0-9०-९]{1,2})\s*[-–—.):]\s*")
+_LONE = re.compile(r"(?<=\S)\s+([0-9०-९]{1,2})(?=\s|$)")
+
+
+def _marks_in(text: str) -> set[int]:
+    got = {int(m.group(1).translate(DEVANAGARI_DIGITS)) for m in _MARK.finditer(text)}
+    return got | {int(m.group(0).translate(_SUPMAP)) for m in _SUPRUN.finditer(text)}
+
+
+def _tokenize_marks(text: str, pno: int, notes: dict, marked: set, used: set, fallback: bool) -> str:
+    """[[N]] (or a raised digit) -> internal token that survives joining of blocks. fallback: the model left the raised number
+    as a lone digit between words; it is accepted only when this page has a note with that number and no [[N]] mark for it."""
+    text = _MARK.sub(lambda m: f"\u27e6{pno}.{int(m.group(1).translate(DEVANAGARI_DIGITS))}\u27e7", text)
+    text = _SUPRUN.sub(lambda m: f"\u27e6{pno}.{int(m.group(0).translate(_SUPMAP))}\u27e7", text)
+    if fallback and notes:
+        def lone(m):
+            n = int(m.group(1).translate(DEVANAGARI_DIGITS))
+            if n in notes and n not in marked and n not in used:
+                used.add(n); return f"\u27e6{pno}.{n}\u27e7"
+            return m.group(0)
+        text = _LONE.sub(lone, text)
+    return text
+
+
+def _strip_marks(text: str) -> tuple[str, list]:
+    """text with tokens -> (clean text, [(offset in clean text, pdf page, note number)])"""
+    clean, marks, last = "", [], 0
+    for m in _TOK.finditer(text):
+        clean += text[last:m.start()]
+        marks.append((len(clean), int(m.group(1)), int(m.group(2))))
+        last = m.end()
+    return clean + text[last:], marks
+
+
+def _split_notes(text: str, given) -> list[tuple[int, str]]:
+    """One footnote block -> [(number, text)]. A block that holds several notes ("१-... २-...") is split."""
+    t = (text or "").strip()
+    heads = [m for m in re.finditer(r"(?:^|\s)([0-9०-९]{1,2})\s*[-–—]\s*", t)]
+    seq = [int(h.group(1).translate(DEVANAGARI_DIGITS)) for h in heads]
+    if len(heads) >= 2 and seq == list(range(seq[0], seq[0] + len(seq))):
+        out = []
+        for k, h in enumerate(heads):
+            end = heads[k + 1].start() if k + 1 < len(heads) else len(t)
+            out.append((seq[k], t[h.end():end].strip()))
+        return out
+    m = _NOTE_HEAD.match(t)
+    if m:
+        n = int(m.group(1).translate(DEVANAGARI_DIGITS))
+        if given is None or int(given) == n:
+            return [(n, t[m.end():].strip())]
+    return [(int(given), t)] if given is not None else []
+
+
 def _format_mula(text: str) -> str:
     # one line per pada pair: break after every ॥ (keeps । inside the line)
     return re.sub(r"॥\s*", "॥\n", text).strip()
+
+
+def _format_mula_marks(text: str, offsets: list[int]) -> tuple[str, list[int]]:
+    """_format_mula that also tells where each footnote mark ends up (the line breaks move the characters)."""
+    if not offsets:
+        return _format_mula(text), []
+    t = text
+    for off in sorted(offsets, reverse=True):            # from the end, so the earlier offsets stay valid
+        off = max(0, min(len(t), off))
+        t = t[:off] + "\ue000" + t[off:]
+    clean, pos = "", []
+    for ch_ in _format_mula(t):
+        if ch_ == "\ue000":
+            pos.append(len(clean))
+        else:
+            clean += ch_
+    return clean, pos
+
+
+def _finish_notes(chapters: list, fn_text: dict, issues: list):
+    """Marks in the text -> clean text + footnotes {target, offset, anchor, mark, text}; small headings -> sections."""
+    seen: set[tuple[int, int]] = set()
+    for c in chapters:
+        for v in c["verses"]:
+            notes = []
+            for field in ("mula", "tika"):
+                clean, marks = _strip_marks(v.get(field) or "")
+                v[field] = clean
+                for off, pg, n in marks:
+                    seen.add((pg, n))
+                    t = fn_text.get((pg, n))
+                    if not t:
+                        if "footnote-missing" not in v["flags"]:
+                            v["flags"].append("footnote-missing")
+                        issues.append(f"Adhyaya {c['chapter']}: verse {v['number']}: footnote {n} of pdf p{pg} not found")
+                        continue
+                    notes.append({"target": field, "offset": off, "anchor": clean[max(0, off - 12):off], "mark": n, "text": t})
+            if notes:
+                v["notes"] = notes
+        if any(v.get("heading") for v in c["verses"]):
+            secs: list[dict] = []
+            for i, v in enumerate(c["verses"]):
+                if v.get("heading") or not secs:         # a section runs from its heading until the next heading
+                    secs.append({"title": v.get("heading") or "", "idx": []})
+                secs[-1]["idx"].append(i)
+            c["sections"] = secs
+    # notes read at the bottom of a page but never found as a mark in any verse: the model did not write [[N]] there
+    lost: dict[int, list[int]] = {}
+    for (pg, n) in sorted(set(fn_text) - seen):
+        lost.setdefault(pg, []).append(n)
+    for pg, ns in lost.items():
+        issues.append(f"p{pg}: footnote(s) {', '.join(map(str, ns))} read but no mark for them found in the text, so they are not attached to a verse")
+    if lost:
+        issues.append(f"footnotes not attached: {sum(len(v) for v in lost.values())} on {len(lost)} page(s); mark them by hand in Map pages (write [[N]] after the word)")
 
 
 def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool = False) -> list[dict]:
@@ -588,6 +775,7 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             auto_number = True
             print(f"assemble: none of the {titles} chapter titles has a number; numbering them 1..{titles} in reading order", flush=True)
     auto_n = 0
+    nocomm = no_commentary()
 
     def next_free(n: int) -> int:
         while any(c["chapter"] == n and c["verses"] for c in chapters):
@@ -595,21 +783,45 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
         return n
 
     def flush_unnumbered(where: str):
-        nonlocal mula_buf, tika_buf, mula_pages, mula_boxes
+        nonlocal mula_buf, tika_buf, mula_pages, mula_boxes, heading
         if ch is not None and mula_buf.strip():
             # prose passages (recipes, explanations) have no closing number: they are not an error
             flag = "prose" if "॥" not in mula_buf else "no-verse-number"
             ch["verses"].append({"number": None, "mula": mula_buf.strip(), "tika": tika_buf.strip(),
                                  "heading": heading, "pages": mula_pages, "boxes": mula_boxes, "flags": [flag]})
             issues.append(f"Adhyaya {ch['chapter']}: mula without ॥ N ॥ before {where} (pdf p{mula_pages})")
+            heading = None                               # the heading belongs to the passage just stored, not to the next verse
         mula_buf, tika_buf, mula_pages, mula_boxes = "", "", [], []
 
+    fn_text: dict[tuple[int, int], str] = {}
     for pj in pages:
         page = json.loads(pj.read_text(encoding="utf-8"))
         pno = page.get("_page", int(pj.stem[1:]))
+        notes_here: dict[int, str] = {}                 # footnote number -> text, for this page (numbers restart on every page)
+        marked: set[int] = set()
+        for raw in page.get("blocks", []):
+            if raw.get("kind") == "footnote":
+                for n_, t_ in _split_notes(raw.get("text") or "", raw.get("number")):
+                    if t_:
+                        notes_here[n_] = t_; fn_text[(pno, n_)] = t_
+            elif raw.get("kind") in ("mula", "tika"):
+                marked |= _marks_in(raw.get("text") or "")
+        used_fallback: set[int] = set()
         for raw in page.get("blocks", []):
             b = _normalise_block(raw)
             kind, text, num = b["kind"], b["text"], b.get("number")
+            if kind == "tika" and nocomm:
+                kind = "mula"                                  # a book without commentary has no tika
+            if kind == "footnote":
+                continue                                 # collected above
+            if kind == "reference":
+                if ch is not None and ch["verses"] and text.strip():
+                    ch["verses"][-1].setdefault("refs", []).append(text.strip())
+                else:
+                    issues.append(f"p{pno}: source reference with no verse before it: {text[:60]}")
+                continue
+            if kind in ("mula", "tika"):
+                text = _tokenize_marks(text, pno, notes_here, marked, used_fallback, kind == "mula")
             if kind == "chapter_title":
                 n = _chapter_number(text, num)
                 note = None
@@ -647,6 +859,7 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             elif ch is None:
                 continue                                   # front matter before adhyaya 1
             elif kind == "section_heading":
+                flush_unnumbered("section heading")            # an unnumbered passage before a new heading is complete
                 heading = text.strip(" ।") or None
             elif kind == "mula":
                 if num == 1 and max([v["number"] for v in ch["verses"] if v["number"] is not None], default=0) >= 8:
@@ -664,9 +877,10 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                 bx = raw.get("box")
                 if isinstance(bx, list) and len(bx) == 4 and all(isinstance(x, (int, float)) for x in bx):
                     mula_boxes.append({"page": pno, "box": [max(0, min(1000, int(x))) for x in bx]})
-                if num is not None:
-                    ch["verses"].append({"number": int(num), "mula": mula_buf.strip(), "tika": "",
-                                         "heading": heading, "pages": mula_pages, "boxes": mula_boxes, "flags": []})
+                if num is not None or raw.get("end"):          # "end": marked by hand as the last block of a unit
+                    ch["verses"].append({"number": int(num) if num is not None else None, "mula": mula_buf.strip(), "tika": "",
+                                         "heading": heading, "pages": mula_pages, "boxes": mula_boxes,
+                                         "flags": [] if num is not None else ["prose"]})
                     mula_buf, mula_pages, mula_boxes, heading = "", [], [], None
             elif kind == "tika":
                 tika_buf = _join(tika_buf, text)
@@ -692,6 +906,7 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
     if empty:
         issues.append(f"left out, no verses found (usually table-of-contents entries): chapters {', '.join(map(str, empty))}")
     chapters[:] = sorted((c for c in chapters if c["verses"]), key=lambda c: c["chapter"])
+    _finish_notes(chapters, fn_text, issues)
     if chapters:
         have = {c["chapter"] for c in chapters}
         absent = [i for i in range(1, max(have) + 1) if i not in have]
@@ -706,7 +921,7 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
         prev = 0
         for v in c["verses"]:
             if "prose" not in v["flags"]:
-                for f in meter.check_mula(v["mula"]):
+                for f in meter.check_mula(v["mula"], numbered=v["number"] is not None):
                     if f not in v["flags"]:
                         v["flags"].append(f)
                         issues.append(f"Adhyaya {c['chapter']}: verse {v['number']}: {f} (pdf p{v['pages']})")
@@ -718,7 +933,7 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                 v["flags"].append(f"sequence-{kind}")
                 issues.append(f"Adhyaya {c['chapter']}: verse {n} after {prev} ({kind}, pdf p{v['pages']})")
             prev = max(prev, n)
-            if not v["tika"]:
+            if not v["tika"] and not nocomm:
                 v["flags"].append("missing-tika")
                 issues.append(f"Adhyaya {c['chapter']}: verse {n} has no tika (pdf p{v['pages']})")
         c["verseCount"] = len(c["verses"])
@@ -754,13 +969,15 @@ def to_sanity(c: dict, now: str, page_refs: dict | None = None) -> dict:
     for i, v in enumerate(c["verses"]):
         n = v["number"]
         vid = n if n is not None else f"x{i}"
+        notes = sorted(v.get("notes") or [], key=lambda x: (x["target"] != "mula", x["offset"]))
+        mula_txt, mpos = _format_mula_marks(v["mula"], [x["offset"] for x in notes if x["target"] == "mula"])
         item = {
             "_key": _key(chn, vid, i),
             "_type": "verse",
             "shlokaId": BOOK["shlokaId"].format(ch=chn, v=vid),
             "citation": BOOK["citation"].format(ch=chn, v=vid),
             "isGrouped": False,
-            "mula": _format_mula(v["mula"]),
+            "mula": mula_txt,
         }
         if n is not None:
             item["verseNumber"] = n
@@ -777,12 +994,26 @@ def to_sanity(c: dict, now: str, page_refs: dict | None = None) -> dict:
                 "author": BOOK["translationAuthor"] or "Original commentary",
                 "text": v["tika"],
             }]
+        fns, mi = [], 0
+        for j, x in enumerate(notes):                    # footnotes: the mark sits after `offset` characters of mula or commentary
+            if x["target"] == "mula":
+                off, txt = mpos[mi], mula_txt; mi += 1
+            else:
+                off, txt = x["offset"], v.get("tika") or ""
+            fns.append({"_key": _key(chn, vid, i, f"fn{j}"), "_type": "verseFootnote", "target": x["target"], "offset": off,
+                        "anchor": txt[max(0, off - 12):off], "mark": x["mark"], "text": x["text"]})
+        if fns:
+            item["footnotes"] = fns
+        if v.get("refs"):
+            item["sourceRefs"] = list(v["refs"])         # parallel-source citations printed after the verse
         pgs = [int(x) for x in (v.get("pages") or [])]
         used_pages.update(pgs)
         item["pdfMeta"] = {"page": pgs[0] if pgs else None, "pages": pgs, "tikaKey": tika_key,
                            "flags": list(v.get("flags") or []), "reviewStatus": "unreviewed",
                            "boxes": [{"_key": f"b{j}", **b} for j, b in enumerate(v.get("boxes") or [])],
                            "ocrMula": item["mula"], "ocrTika": v.get("tika") or ""}
+        if v.get("heading"):
+            item["pdfMeta"]["heading"] = v["heading"]       # small heading printed above the verse (shown in the review site)
         verses.append(item)
     return {
         "_id": BOOK["docId"].format(ch=chn),
@@ -800,6 +1031,11 @@ def to_sanity(c: dict, now: str, page_refs: dict | None = None) -> dict:
                                  "image": {"_type": "image", "asset": {"_type": "reference", "_ref": page_refs[n]}}}
                                 for n in sorted(used_pages) if n in page_refs]},
         "verses": verses,
+        **({"sections": [{"_key": f"s{k}", "_type": "verseSection", "title": sec["title"],
+                          "verseStart": next((verses[i].get("verseNumber") for i in sec["idx"] if verses[i].get("verseNumber") is not None), None),
+                          "verseEnd": next((verses[i].get("verseNumber") for i in reversed(sec["idx"]) if verses[i].get("verseNumber") is not None), None),
+                          "shlokaIds": [verses[i]["shlokaId"] for i in sec["idx"]]} for k, sec in enumerate(c["sections"])]}
+           if c.get("sections") else {}),
     }
 
 
@@ -836,6 +1072,11 @@ class Sanity:
             raise RuntimeError(f"image upload {res.status_code}: {res.text[:300]}")
         return res.json()["document"]["_id"]
 
+    def mutate(self, muts: list):
+        res = self.r.post(f"{self.base}/mutate/{self.ds}", json={"mutations": muts}, timeout=180)
+        if res.status_code >= 400:
+            raise RuntimeError(f"{res.status_code}: {res.text[:500]}")
+
     def replace(self, doc: dict):
         res = self.r.post(f"{self.base}/mutate/{self.ds}?returnIds=true",
                           json={"mutations": [{"createOrReplace": doc}]}, timeout=120)
@@ -866,6 +1107,88 @@ def upload_pages(sanity: "Sanity", pages_dir: Path, wanted: set[int]) -> dict:
         done[str(n)] = sanity.upload_image(buf.getvalue(), f"page-{n:04d}.jpg")
         mapf.write_text(json.dumps(done))
     return {int(k): v for k, v in done.items() if int(k) in wanted}
+
+
+# --------------------------------------------------------------------------------------------
+# Page store for the "Map pages" tool of the review site.
+#   publish_pages: every OCR page (picture + all text blocks) is copied to Sanity as a `pdfPage` document, once
+#                  (createIfNotExists: a page you edited is never overwritten). So nothing that was read is lost,
+#                  even when the GitHub cache is gone, and the review site can show it.
+#   pull_manual_pages: pages you corrected by hand on the review site come back into the cache before the chapters are
+#                  built; the AI never reads such a page again.
+# --------------------------------------------------------------------------------------------
+BLOCK_KINDS = ("chapter_title", "section_heading", "mula", "tika", "colophon", "footnote", "reference", "other")
+
+
+def _page_blocks(raw_blocks: list, page: int, code: str) -> list[dict]:
+    out = []
+    for i, b in enumerate(raw_blocks or []):
+        kind = b.get("kind") if b.get("kind") in BLOCK_KINDS else "other"
+        item = {"_key": _key(code, page, i, "b"), "kind": kind, "text": devanagari_for(kind, str(b.get("text") or ""))}
+        if b.get("number") is not None:
+            try: item["number"] = int(b["number"])
+            except (TypeError, ValueError): pass
+        if b.get("end"):
+            item["end"] = True
+        bx = b.get("box")
+        if isinstance(bx, list) and len(bx) == 4 and all(isinstance(x, (int, float)) for x in bx):
+            item["box"] = [int(x) for x in bx]
+        out.append(item)
+    return out
+
+
+def publish_pages(name: str, pages_dir: Path) -> int:
+    """Copies every read page that is not in Sanity yet. Returns how many were added."""
+    if not (os.environ.get("SANITY_PROJECT_ID") and os.environ.get("SANITY_TOKEN")):
+        return 0
+    code = BOOK["samhitaCode"]
+    sanity = Sanity()
+    have = {int(x) for x in (sanity.query('*[_type=="pdfPage" && samhitaCode==$c].page', {"c": code}) or [])}
+    files = [f for f in sorted(pages_dir.glob("p*.json")) if int(f.stem[1:]) not in have]
+    if not files:
+        return 0
+    assets = upload_pages(sanity, pages_dir, {int(f.stem[1:]) for f in files})
+    docs = []
+    for f in files:
+        n = int(f.stem[1:]); data = json.loads(f.read_text(encoding="utf-8"))
+        blocks = _page_blocks(data.get("blocks"), n, code)
+        doc = {"_id": f"pdfpage-{code}-{n:04d}", "_type": "pdfPage", "samhitaCode": code, "bookKey": name, "page": n,
+               "blocks": blocks, "ocrBlocks": blocks, "manual": False, "manualRev": 0}
+        if data.get("printedPageNumber") is not None:
+            doc["printedPage"] = data["printedPageNumber"]
+        if assets.get(n):
+            doc["image"] = {"_type": "image", "asset": {"_type": "reference", "_ref": assets[n]}}
+        docs.append({"createIfNotExists": doc})
+    for i in range(0, len(docs), 40):
+        sanity.mutate(docs[i:i + 40])
+    print(f"[{name}] map tool: {len(docs)} page(s) sent to Sanity (review site > PDF review > Map pages)", flush=True)
+    return len(docs)
+
+
+def pull_manual_pages(pages_dir: Path) -> int:
+    """Brings pages edited by hand on the review site back into the cache. Returns how many changed."""
+    if not (os.environ.get("SANITY_PROJECT_ID") and os.environ.get("SANITY_TOKEN")):
+        return 0
+    try:
+        docs = Sanity().query('*[_type=="pdfPage" && samhitaCode==$c && manual==true]{page, blocks, manualRev, printedPage}',
+                              {"c": BOOK["samhitaCode"]}) or []
+    except Exception as e:
+        print(f"map tool: could not ask Sanity for hand-mapped pages ({str(e)[:100]})"); return 0
+    changed = 0
+    for d in docs:
+        f = pages_dir / f"p{int(d['page']):04d}.json"
+        cur = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        if cur.get("_manual") and cur.get("_manualRev") == d.get("manualRev"):
+            continue
+        data = {"_page": int(d["page"]), "_manual": True, "_manualRev": d.get("manualRev"), "_sha1": cur.get("_sha1", ""),
+                "printedPageNumber": d.get("printedPage"), "startsMidBlock": False, "uncertain": [],
+                "blocks": [{k: v for k, v in b.items() if k in ("kind", "text", "number", "end", "box")} for b in d.get("blocks") or []]}
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        changed += 1
+    if changed:
+        print(f"map tool: {changed} page(s) corrected by hand are used instead of the AI read", flush=True)
+    return changed
 
 
 def push(chapters_dir: Path, commit: bool, force: bool, draft: bool, only: set[int] | None):
@@ -1077,6 +1400,8 @@ def retry_flagged(pages_dir: Path, out: Path, pool: KeyPool, model: str, limit: 
     for pg in pages:
         src = next((s for s in (pages_dir / f"p{pg:04d}.jpg", pages_dir / f"p{pg:04d}.png", pages_dir / f"p{pg:04d}.pdf") if s.exists()), None)
         dst, new = pages_dir / f"p{pg:04d}.json", tmp / f"p{pg:04d}.json"
+        if dst.exists() and json.loads(dst.read_text(encoding="utf-8")).get("_manual"):
+            done.add(pg); marker.write_text(json.dumps(sorted(done))); continue      # mapped by hand: never re-read
         if not src or not dst.exists():
             done.add(pg); marker.write_text(json.dumps(sorted(done)))
             continue
@@ -1123,7 +1448,10 @@ def process_redo(out: Path, pages_dir: Path) -> set[int]:
                     continue
                 pending[ch] = [int(x) for x in r.get("pages") or []]
                 for pg in pending[ch]:
-                    (pages_dir / f"p{pg:04d}.json").unlink(missing_ok=True)
+                    pj = pages_dir / f"p{pg:04d}.json"
+                    if pj.exists() and json.loads(pj.read_text(encoding="utf-8")).get("_manual"):
+                        continue                                  # mapped by hand: keep
+                    pj.unlink(missing_ok=True)
                 rj = out / "retried.json"
                 if rj.exists():
                     rj.write_text(json.dumps(sorted(set(json.loads(rj.read_text())) - set(pending[ch]))))
@@ -1204,14 +1532,22 @@ def auto(args) -> int:
         if not BOOK.get("inCatalog", True):
             print(f"[{name}] note: {BOOK['samhitaCode']} is not in structure.ts; add it there so the Studio and site list it")
         split_pdf(pdf, pages_dir)
+        pull_manual_pages(pages_dir)
+        force_map = bool(BOOK.get("mapManually")) or os.environ.get("MAP_CODE", "").strip() == BOOK["samhitaCode"] \
+            or os.environ.get("PDF_MAP_PAGES", "").lower() == "all"
         pool = pool or make_pool(args.rpm)
         redo = process_redo(out, pages_dir)
         before = _counts(name)[0]
+        LAST["read"] = 0
         problems += run_ocr(pages_dir, args.model, args.workers, 1, None, False, args.rpm, remaining if cap else 0, pool)
         done, total = _counts(name)
-        remaining -= max(0, done - before); gained += max(0, done - before)
+        n_read = max(done - before, LAST["read"])
+        remaining -= max(0, n_read); gained += max(0, n_read)
         row.update(done=done, total=total)
         print(f"[{name}] OCR {done}/{total} pages")
+        if force_map:
+            try: publish_pages(name, pages_dir)
+            except Exception as e: print(f"[{name}] map tool: pages not sent ({str(e)[:120]})")
         if done < total:
             print(f"[{name}] not finished; the next run continues"); continue
         if os.environ.get("PDF_RETRY", "on").lower() != "off":
@@ -1220,7 +1556,14 @@ def auto(args) -> int:
         chapters = assemble(pages_dir, chapters_dir, out / "report.txt")
         if not chapters:
             print(f"[{name}] no chapters could be built from the OCR text (no chapter headings recognised); see report.txt. Other books continue.")
-            row.update(flagged=0, pushed="no chapters"); problems += 1
+            try:
+                sent = publish_pages(name, pages_dir)
+                print(f"[{name}] everything that was read is kept. Open the review site > PDF review > Map pages to mark chapters and verses by hand; the next run builds the chapters from your marks.")
+                if sent:
+                    notify.send(f"🧭 {BOOK['samhita']}: no chapters were found automatically. Mark them by hand: {review or 'review site'} > PDF review > Map pages.")
+            except Exception as e:
+                print(f"[{name}] map tool: pages not sent ({str(e)[:120]})")
+            row.update(flagged=0, pushed="no chapters (map by hand)"); problems += 1
             continue
         row["flagged"] = sum(c["flagged"] for c in chapters)
         flag_note = f"{len(chapters)} chapters, {sum(c['verseCount'] for c in chapters)} verses, {row['flagged']} flagged"

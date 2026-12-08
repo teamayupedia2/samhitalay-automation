@@ -3,7 +3,7 @@ import json, os, sys, tempfile, types
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT)); os.chdir(ROOT)
-tmp = Path(tempfile.mkdtemp()); os.environ.update(CACHE_DIR=str(tmp / "cache"), GEMINI_API_KEYS="k1,k2", AUTO_PUSH="draft",
+tmp = Path(tempfile.mkdtemp()); os.environ.update(PDF_REREAD_NOTES="off", CACHE_DIR=str(tmp / "cache"), GEMINI_API_KEYS="k1,k2", AUTO_PUSH="draft",
                                                  SANITY_PROJECT_ID="p", SANITY_TOKEN="t", GITHUB_STEP_SUMMARY=str(tmp / "summary.md"))
 import pdf_import as m, granth_info as gi, notify
 from pypdf import PdfWriter

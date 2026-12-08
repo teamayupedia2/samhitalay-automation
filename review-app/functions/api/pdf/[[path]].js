@@ -8,6 +8,7 @@
 import {json} from '../../../lib/session.js'
 import {bookInfo, withBook} from '../../../lib/catalog.js'
 import {ALL_Q, GRANTHS_Q, groupAll, publishDraft, discardEmptyDraft} from '../../../lib/pdfdrafts.js'
+import {relocate} from '../../../lib/footnotes.js'
 
 const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/
 const CODE_RE = /^[A-Z0-9_]{1,60}$/
@@ -28,8 +29,10 @@ const LIST = `*[_type == "chapter" && pdfImport.reviewStatus == "unreviewed" && 
 const CH = `*[_id == $id][0]{_id, _rev, title, chapterName, samhitaCode, "granth": ${GRANTH},
   "imp": pdfImport{reviewStatus, reviewedBy, reviewedAt, "pages": pages[]{page, "ref": image.asset._ref}},
   "hasDraft": count(*[_id == "drafts." + ^._id]) > 0,
-  "units": coalesce(verses[coalesce(isGrouped, false) == false && defined(pdfMeta)]{_key, citation, verseNumber, mula,
-    "meta": pdfMeta{page, pages, tikaKey, flags, reviewStatus, editedBy, boxes, ocrMula, ocrTika},
+  "sections": sections[]{title, verseStart, verseEnd},
+  "units": coalesce(verses[coalesce(isGrouped, false) == false && defined(pdfMeta)]{_key, citation, verseNumber, mula, heading,
+    "notes": footnotes[]{_key, target, offset, anchor, mark, text}, "refs": sourceRefs,
+    "meta": pdfMeta{page, pages, tikaKey, flags, reviewStatus, editedBy, boxes, ocrMula, ocrTika, heading},
     "tika": translations[_key == ^.pdfMeta.tikaKey][0]{_key, text, language}}, [])}`
 const HISTORY = `*[_type == "chapter" && defined(pdfImport.reviewedAt) && !(_id in path("drafts.**"))] | order(pdfImport.reviewedAt desc)[0...150]{
   _id, title, samhitaCode, "granth": ${GRANTH}, "status": pdfImport.reviewStatus, "by": pdfImport.reviewedBy, "at": pdfImport.reviewedAt,
@@ -122,7 +125,9 @@ export async function onRequest({request, env, data}) {
       const pages = Object.fromEntries((d.imp?.pages || []).map((p) => [p.page, `/api/pdf/img/${encodeURIComponent(p.ref)}`]))
       return json({_id: d._id, title: d.title, chapterName: d.chapterName || '', book: d.samhita || '', bookSa: d.samhitaSanskrit || '',
         status: d.imp?.reviewStatus || '', sourceUrl: d.sourceUrl || '', sample: Number(env.PDF_SAMPLE_SIZE || 8), pages,
-        units: d.units.map((u) => ({_key: u._key, citation: u.citation || '', mula: u.mula || '', tika: u.tika?.text || '', hasTika: !!u.tika,
+        sections: (d.sections || []).map((x) => ({title: x.title || '', verseStart: x.verseStart ?? null, verseEnd: x.verseEnd ?? null})),
+        units: d.units.map((u) => ({_key: u._key, citation: u.citation || '', verseNumber: u.verseNumber ?? null, heading: u.heading || u.meta?.heading || '',
+          notes: u.notes || [], refs: u.refs || [], mula: u.mula || '', tika: u.tika?.text || '', hasTika: !!u.tika,
           language: u.tika?.language || d.language || '', page: u.meta?.page ?? null, pages: u.meta?.pages || [],
           flags: u.meta?.flags || [], editedBy: u.meta?.editedBy || '', status: u.meta?.reviewStatus || '',
           boxes: u.meta?.boxes || [], ocrMula: u.meta?.ocrMula ?? u.mula ?? '', ocrTika: u.meta?.ocrTika ?? u.tika?.text ?? ''}))})
@@ -157,6 +162,14 @@ export async function onRequest({request, env, data}) {
         }
       }
       if (!Object.keys(set).length) return json({ok: true, changed: 0, ...out})
+      for (const [field, edited] of [['mula', set[`${b}.mula`] !== undefined ? out.mula : null], ['tika', set[`${b}.translations[_key=="${u.tika?._key}"].text`] !== undefined ? out.tika : null]]) {
+        if (edited === null) continue                    // footnote marks stay after the same words (found again by their anchor)
+        for (const r of relocate(edited, u.notes, field)) {
+          if (!KEY_RE.test(String(r._key))) continue
+          set[`${b}.footnotes[_key=="${r._key}"].offset`] = r.offset
+          set[`${b}.footnotes[_key=="${r._key}"].anchor`] = r.anchor
+        }
+      }
       const flags = [...new Set([...(u.meta?.flags || []), `edited-by-${data.reviewer}`])]
       set[`${b}.pdfMeta.flags`] = flags
       set[`${b}.pdfMeta.editedBy`] = data.reviewer
@@ -234,6 +247,89 @@ export async function onRequest({request, env, data}) {
       await mutate([{patch: {id, ifRevisionID: d._rev, set}}])
       return json({ok: true, changed: Object.keys(set).length - 3})
     }
+    // ---- "Map pages": every page the importer read (picture + all text blocks), corrected by hand.
+    // The importer keeps the pages as `pdfPage` documents; a page saved here is used instead of the AI read in the next run.
+    if (path.startsWith('/api/pdf/map/')) {
+      const KINDS = ['chapter_title', 'section_heading', 'mula', 'tika', 'colophon', 'footnote', 'reference', 'other']
+      const pid = (code, n) => `pdfpage-${code}-${String(n).padStart(4, '0')}`
+      const ghDispatch = async (inputs) => {
+        const tok = env.GITHUB_TOKEN || env.GITHUB_DISPATCH_TOKEN
+        if (!tok || !env.GITHUB_REPO) throw new Error('GITHUB_TOKEN / GITHUB_REPO are not set in Cloudflare Pages, so the importer cannot be started from here. Press "Run workflow" on GitHub instead.')
+        const r = await fetch(`https://api.github.com/repos/${env.GITHUB_REPO}/actions/workflows/${env.IMPORT_WORKFLOW || 'pdf-import.yml'}/dispatches`, {
+          method: 'POST', body: JSON.stringify({ref: env.GITHUB_REF || 'main', inputs}),
+          headers: {Authorization: `Bearer ${tok}`, Accept: 'application/vnd.github+json', 'User-Agent': 'samhita-review', 'X-GitHub-Api-Version': '2022-11-28'},
+        })
+        if (r.status !== 204) throw new Error(`GitHub said ${r.status}: ${(await r.text()).slice(0, 200)}`)
+      }
+
+      if (request.method === 'GET' && path === '/api/pdf/map/books') {
+        const codes = new Set((await sq(`array::unique(*[_type == "pdfPage"].samhitaCode)`)) || [])
+        const gr = (await sq(`*[_type == "granth" && defined(reviewStatus) && !(_id in path("drafts.**"))]{"code": code, titleEn}`)) || []
+        const titles = Object.fromEntries(gr.map((g) => [g.code, g.titleEn]))
+        gr.forEach((g) => g.code && codes.add(g.code))
+        const rows = []
+        for (const code of [...codes].filter((c) => CODE_RE.test(c)).sort()) {
+          const c = await sq(`{"pages": count(*[_type == "pdfPage" && samhitaCode == $c]), "edited": count(*[_type == "pdfPage" && samhitaCode == $c && manual == true]),
+            "chapters": count(*[_type == "chapter" && samhitaCode == $c])}`, {c: code})
+          rows.push({code, title: titles[code] || bookInfo(code)?.en || code, ...c})
+        }
+        return json(rows)
+      }
+
+      if (request.method === 'GET' && (m = path.match(/^\/api\/pdf\/map\/([A-Z0-9_]+)\/pages$/)) && CODE_RE.test(m[1])) {
+        return json(await sq(`*[_type == "pdfPage" && samhitaCode == $c] | order(page asc){page, manual, "n": count(blocks),
+          "t": count(blocks[kind == "chapter_title"]), "m": count(blocks[kind == "mula"]), "k": count(blocks[kind == "tika"])}`, {c: m[1]}))
+      }
+
+      if (request.method === 'GET' && (m = path.match(/^\/api\/pdf\/map\/([A-Z0-9_]+)\/page\/(\d{1,5})$/)) && CODE_RE.test(m[1])) {
+        const d = await sq(`*[_id == $id][0]{_rev, page, manual, editedBy, "ref": image.asset._ref, blocks, "orig": ocrBlocks}`, {id: pid(m[1], Number(m[2]))})
+        if (!d) return json({error: 'Page not found'}, 404)
+        return json({page: d.page, rev: d._rev, manual: !!d.manual, editedBy: d.editedBy || '', blocks: d.blocks || [], orig: d.orig || d.blocks || [],
+          img: d.ref ? `/api/pdf/img/${encodeURIComponent(d.ref)}` : ''})
+      }
+
+      if (request.method === 'POST' && (m = path.match(/^\/api\/pdf\/map\/([A-Z0-9_]+)\/page\/(\d{1,5})$/)) && CODE_RE.test(m[1])) {
+        const body = await request.json().catch(() => ({}))
+        if (!Array.isArray(body.blocks) || body.blocks.length > 300) return json({error: 'A page has at most 300 blocks'}, 400)
+        const seen = new Set(), blocks = []
+        for (const b of body.blocks) {
+          if (!KINDS.includes(b.kind)) return json({error: `Unknown kind: ${b.kind}`}, 400)
+          const text = clean(b.text)
+          if (text.length > 30000) return json({error: 'A block can have at most 30000 characters'}, 400)
+          let number = null
+          if (b.number !== null && b.number !== undefined && b.number !== '') {
+            number = Number(b.number)
+            if (!Number.isInteger(number) || number < 0 || number > 99999) return json({error: 'Numbers must be whole numbers'}, 400)
+          }
+          let key = KEY_RE.test(String(b._key || '')) && !seen.has(b._key) ? b._key : crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+          seen.add(key)
+          const item = {_key: key, kind: b.kind, text}
+          if (number !== null) item.number = number
+          if (b.end) item.end = true
+          if (Array.isArray(b.box) && b.box.length === 4 && b.box.every((x) => Number.isFinite(x))) item.box = b.box.map((x) => Math.round(x))
+          blocks.push(item)
+        }
+        const patch = {id: pid(m[1], Number(m[2])), setIfMissing: {manualRev: 0}, set: {blocks, manual: true, editedBy: data.reviewer, editedAt: new Date().toISOString()}, inc: {manualRev: 1}}
+        if (body.rev) patch.ifRevisionID = body.rev
+        try { await mutate([{patch}]) } catch (e) {
+          if (/409|revision/i.test(e.message)) return json({error: 'Someone else saved this page meanwhile. Reload the page and try again.'}, 409)
+          throw e
+        }
+        const d = await sq(`*[_id == $id][0]{_rev}`, {id: patch.id})
+        return json({ok: true, rev: d?._rev, blocks})
+      }
+
+      if (request.method === 'POST' && (m = path.match(/^\/api\/pdf\/map\/([A-Z0-9_]+)\/(rebuild|send)$/)) && CODE_RE.test(m[1])) {
+        if (m[2] === 'send') await ghDispatch({map_code: m[1]})
+        else {
+          const key = await sq(`*[_type == "pdfPage" && samhitaCode == $c][0].bookKey`, {c: m[1]})
+          await ghDispatch({books: key || ''})
+        }
+        return json({ok: true})
+      }
+      return json({error: 'Not found'}, 404)
+    }
+
     return json({error: 'Not found'}, 404)
   } catch (e) {
     return json({error: e.message}, 500)

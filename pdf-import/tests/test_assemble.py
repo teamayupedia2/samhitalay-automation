@@ -205,3 +205,68 @@ with tempfile.TemporaryDirectory() as d:
     assert sorted(f.name for f in (d / "chapters").glob("chapter-*.json")) == ["chapter-01.json", "chapter-02.json", "chapter-03.json", "chapter-05.json"]
     assert "chapters not found in the book: 4" in (d / "report.txt").read_text(encoding="utf-8")
 print("toc test ok")
+
+# ---- a numbered verse has its closing ॥ N ॥ cut off by the OCR step: that is not a "no-end-danda" problem ----
+import meter
+assert "no-end-danda" not in meter.check_mula("हतो हन्ति जराव्याधिं मूर्छितो व्याधिघातकः । बद्धः खेचरतां धत्ते कोऽन्यः सूतात्कृपाकरः", numbered=True)
+assert "no-end-danda" in meter.check_mula("हतो हन्ति जराव्याधिं मूर्छितो व्याधिघातकः । बद्धः खेचरतां धत्ते कोऽन्यः सूतात्कृपाकरः")
+print("danda test ok")
+
+# ---- footnotes (marks in the text + notes at the bottom of the page), source references, sections by small heading ----
+def _v(n, extra=""):
+    return [{"kind": "mula", "text": f"श्लोक{n} एकः । द्वितीयः{extra} ॥", "number": n}, {"kind": "tika", "text": f"अर्थ {n}", "number": n}]
+pg_notes = [
+    {"_page": 1, "blocks": [{"kind": "chapter_title", "text": "प्रथमोऽध्यायः", "number": 1}] + _v(1) + _v(2) + [
+        {"kind": "section_heading", "text": "रसमहिमा"},
+        {"kind": "mula", "text": "हतो हन्ति जराव्याधिं मूर्छितो व्याधिघातकः । बद्धः[[1]] खेचरतां धत्ते कोऽन्यः सूतात्कृपाकरः", "number": 3},
+        {"kind": "reference", "text": "रसरत्नाकरसेन्द्रसारसंग्रहः ॥१४ (र० रा० प० २ र० सा० प० १) (र० रत्ना०)"},
+        {"kind": "tika", "text": "अर्थ–मरा हुआ पारद[[2]] बुढ़ापे के दुःखों को नाश करता है", "number": 3},
+        {"kind": "section_heading", "text": "अथ पारदपूजा"},
+        {"kind": "mula", "text": "पूजा एकः । द्वितीयः ॥", "number": 4},
+        {"kind": "reference", "text": "(र० रा० सु० र० सा० ...)"},
+        {"kind": "footnote", "text": "दत्ते च खे गति बद्धः ।", "number": 1},
+        {"kind": "footnote", "text": "२-श्चित्रम्", "number": None}]},
+    {"_page": 2, "blocks": [          # model left the raised number as a plain digit; notes of this page arrive in one block
+        {"kind": "mula", "text": "अन्यः श्लोकः । खेचरः १ धत्ते ॥", "number": 5},
+        {"kind": "footnote", "text": "१-पाठान्तरम् २-अन्यत्र नास्ति", "number": None}]},
+]
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); (d / "pages").mkdir()
+    for p in pg_notes:
+        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False))
+    ch = m.assemble(d / "pages", d / "chapters", d / "report.txt", quiet=True)
+    vs = {v["number"]: v for v in ch[0]["verses"]}
+    assert "⟦" not in json.dumps(ch, ensure_ascii=False) and "[[" not in json.dumps(ch, ensure_ascii=False)
+    n3 = vs[3]["notes"]
+    assert [(x["target"], x["mark"], x["text"]) for x in n3] == [("mula", 1, "दत्ते च खे गति बद्धः ।"), ("tika", 2, "श्चित्रम्")], n3
+    assert vs[3]["mula"][:n3[0]["offset"]].endswith("बद्धः") and vs[3]["tika"][:n3[1]["offset"]].endswith("पारद")
+    assert vs[3]["refs"] == ["रसरत्नाकरसेन्द्रसारसंग्रहः ॥१४ (र० रा० प० २ र० सा० प० १) (र० रत्ना०)"]
+    assert vs[4]["refs"] == ["(र० रा० सु० र० सा० ...)"]
+    assert [(x["mark"], x["text"]) for x in vs[5]["notes"]] == [(1, "पाठान्तरम्")] and vs[5]["mula"] == "अन्यः श्लोकः । खेचरः धत्ते ॥".replace("खेचरः धत्ते", "खेचरः धत्ते")
+    assert "footnote-missing" not in vs[3]["flags"]
+    # sections: verses 1-2 have no heading, 3 starts "रसमहिमा", 4-5 belong to "अथ पारदपूजा"
+    assert [(s["title"], s["idx"]) for s in ch[0]["sections"]] == [("", [0, 1]), ("रसमहिमा", [2]), ("अथ पारदपूजा", [3, 4])]
+    doc = m.to_sanity(ch[0], "t")
+    dv = {v["verseNumber"]: v for v in doc["verses"]}
+    f = dv[3]["footnotes"][0]
+    assert f["target"] == "mula" and dv[3]["mula"][:f["offset"]].endswith("बद्धः") and f["anchor"].endswith("बद्धः")   # offset is valid in the stored (line-broken) text
+    assert dv[3]["footnotes"][1]["target"] == "tika" and dv[3]["sourceRefs"]
+    assert dv[3]["heading"] == "रसमहिमा" and "heading" not in dv[1]
+    assert [(s["title"], s["verseStart"], s["verseEnd"], len(s["shlokaIds"])) for s in doc["sections"]] == [("", 1, 2, 2), ("रसमहिमा", 3, 3, 1), ("अथ पारदपूजा", 4, 5, 2)]
+    # a mark whose note is missing is dropped and flagged, not shown empty
+    bad = [{"_page": 1, "blocks": [{"kind": "chapter_title", "text": "प्रथमोऽध्यायः", "number": 1}, {"kind": "mula", "text": "एकः[[7]] द्वितीयः ॥", "number": 1}]}]
+    (d / "pages" / "p0001.json").write_text(json.dumps(bad[0], ensure_ascii=False)); (d / "pages" / "p0002.json").unlink()
+    ch = m.assemble(d / "pages", d / "chapters2", d / "r2.txt", quiet=True)
+    assert "footnote-missing" in ch[0]["verses"][0]["flags"] and not ch[0]["verses"][0].get("notes") and ch[0]["verses"][0]["mula"] == "एकः द्वितीयः ॥"
+print("notes test ok")
+
+# ---- a footnote whose mark was never found is reported, not silently dropped ----
+lostp = {"_page": 1, "blocks": [{"kind": "chapter_title", "text": "प्रथमोऽध्यायः", "number": 1},
+                                {"kind": "mula", "text": "एकः द्वितीयः ॥", "number": 1},
+                                {"kind": "footnote", "text": "१-टिप्पणी", "number": 1}]}
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); (d / "pages").mkdir(); (d / "pages" / "p0001.json").write_text(json.dumps(lostp, ensure_ascii=False))
+    m.assemble(d / "pages", d / "chapters", d / "report.txt", quiet=True)
+    rep = (d / "report.txt").read_text(encoding="utf-8")
+    assert "footnotes not attached: 1 on 1 page(s)" in rep and "p1: footnote(s) 1" in rep, rep
+print("lost-footnote report ok")

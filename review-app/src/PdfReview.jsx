@@ -1,4 +1,6 @@
 import {useEffect, useRef, useState} from 'react'
+import PdfMap from './PdfMap.jsx'
+import {placeMarks, devNum} from '../lib/footnotes.js'
 
 // "PDF review" tab: chapters imported from a PDF, the page picture next to the OCR text, book info for the public page,
 // and a history of who reviewed what. `api` and `post` come from App.jsx (same sign-in handling as the other screens).
@@ -15,6 +17,7 @@ const HINT = {
   'odd-akshara': 'An impossible letter combination (for example two vowel signs in a row). Probably a misread letter.',
   'no-end-danda': 'The verse does not end with । or ॥. The end may be cut off.',
   prose: 'A prose passage: no verse number is expected.',
+  'footnote-missing': 'A footnote mark was found in the text but its note at the bottom of the page was not read. Look at the page picture.',
 }
 const hint = (f) => {
   const m = /^meter-(\d+)-of-(\d+)$/.exec(f)
@@ -71,6 +74,37 @@ function PageViewer({pages, shown, setShown, urls, sourceUrl, boxes}) {
   )
 }
 
+// the text with its footnote marks drawn raised, where the book has them (hover = the note)
+function Marked({text, notes, target}) {
+  return <>{placeMarks(text, notes, target).map((p, i) => (typeof p === 'string' ? <span key={i}>{p}</span>
+    : <sup key={i} className="fnmark" title={p.text}>{devNum(p.mark)}</sup>))}</>
+}
+
+// footnotes and source references of one verse, as the public page will show them
+function NotesPanel({u}) {
+  const notes = u.notes || [], refs = u.refs || []
+  if (!notes.length && !refs.length) return null
+  return (
+    <div className="notes">
+      {notes.length > 0 && <small><b>Footnotes</b> (टिप्पणी, shown at the number)</small>}
+      {notes.map((n) => <div key={n._key}><small><sup className="fnmark">{devNum(n.mark)}</sup> <i>{n.target === 'tika' ? 'commentary' : 'Sanskrit'}, after "{(n.anchor || '').slice(-10)}"</i>: {n.text}</small></div>)}
+      {refs.length > 0 && <small><b>Source references</b></small>}
+      {refs.map((r, i) => <div key={i}><small lang="sa">{r}</small></div>)}
+    </div>
+  )
+}
+
+// a small heading printed above a verse starts a section that runs until the next heading
+function SectionBanner({u, data}) {
+  if (!u.heading) return null
+  const s = (data.sections || []).find((x) => x.title === u.heading && x.verseStart === u.verseNumber)
+  return (
+    <div className="card" style={{background: '#f3ede4'}}>
+      <b lang="sa">{u.heading}</b> {s && s.verseStart != null && <small>verses {s.verseStart}{s.verseEnd != null && s.verseEnd !== s.verseStart ? `–${s.verseEnd}` : ''}</small>}
+    </div>
+  )
+}
+
 function Verse({u, chapterId, data, onSaved}) {
   const [mula, setMula] = useState(u.mula)
   const [tika, setTika] = useState(u.tika)
@@ -110,6 +144,7 @@ function Verse({u, chapterId, data, onSaved}) {
     <div className="card" onKeyDown={keys}>
       <div className="vhead2">
         <b>{u.citation}</b>
+        {u.heading && <span lang="sa" style={{marginLeft: 8, color: '#7a3b10'}}>{u.heading}</span>}
         {u.flags.map((f) => <span key={f} className={'flag' + (isEdit(f) ? ' edited' : '')} title={hint(f)}>{f}</span>)}
       </div>
       <div className="pdfgrid">
@@ -119,6 +154,7 @@ function Verse({u, chapterId, data, onSaved}) {
           <textarea data-m="1" ref={mulaRef} rows={grow(mula, 4)} value={mula} onFocus={() => { last.current = 'mula' }} onChange={(e) => { setMula(e.target.value); setNote('') }} />
           <small>{u.language || 'Commentary'} commentary {u.hasTika ? '' : '(none found)'}</small>
           <textarea ref={tikaRef} rows={grow(tika, 3, 18)} value={tika} onFocus={() => { last.current = 'tika' }} onChange={(e) => { setTika(e.target.value); setNote('') }} />
+          <NotesPanel u={u} />
           <div className="helper">{KEYS.map((k) => <button key={k} className="alt" onMouseDown={(e) => { e.preventDefault(); ins(k) }}>{k}</button>)}</div>
           <button className="ok" disabled={busy || !changed} onClick={save}>{busy ? 'Saving…' : 'Save edit'}</button> <small>{note || 'Ctrl+S saves, Alt+↑/↓ moves between verses'}</small>
           {differs && (
@@ -185,7 +221,7 @@ function ReviewTab({me, api, post}) {
             <div className="card">
               <div className="book">{data.book}{data.bookSa ? ` · ${data.bookSa}` : ''}</div>
               <b>{data.title}{data.chapterName ? ` - ${data.chapterName}` : ''}</b>{' '}
-              <small>{data.units.length} verses · {flaggedN} flagged · showing {units.length}</small>
+              <small>{data.units.length} verses · {flaggedN} flagged{data.sections?.length ? ` · ${data.sections.length} sections` : ''} · showing {units.length}</small>
               <div className="chips">
                 <button className={'chip' + (mode === 'sample' ? ' on' : '')} onClick={() => { setMode('sample'); setShown(sampleOf(data)) }}>Sample ({Math.min(data.sample, data.units.length)})</button>
                 <button className={'chip' + (mode === 'flagged' ? ' on' : '')} onClick={() => setMode('flagged')}>Flagged only ({flaggedN})</button>
@@ -193,7 +229,7 @@ function ReviewTab({me, api, post}) {
               </div>
             </div>
             {!units.length && <div className="card">Nothing to show in this view.</div>}
-            {units.map((u) => <Verse key={u._key} u={u} chapterId={cur} data={data} onSaved={{post, me, update}} />)}
+            {units.map((u) => <div key={u._key}><SectionBanner u={u} data={data} /><Verse u={u} chapterId={cur} data={data} onSaved={{post, me, update}} /></div>)}
             <button className="ok" onClick={() => decide('approve')}>Approve chapter ({data.units.length} verses)</button>
             <button className="alt" onClick={() => { setMode('sample'); setShown(sampleOf(data)) }}>Another sample</button>
             <button className="no" onClick={() => decide('reject')}>Bad OCR - read again</button>
@@ -303,15 +339,17 @@ function ReadVerse({u, data}) {
     <div className="card">
       <div className="vhead2">
         <b>{u.citation}</b>
+        {u.heading && <span lang="sa" style={{marginLeft: 8, color: '#7a3b10'}}>{u.heading}</span>}
         {u.flags.map((f) => <span key={f} className={'flag' + (isEdit(f) ? ' edited' : '')} title={hint(f)}>{f}</span>)}
       </div>
       <div className="pdfgrid">
         <PageViewer pages={u.pages} shown={shown} setShown={setShown} urls={data.pages} sourceUrl={data.sourceUrl} boxes={u.boxes} />
         <div className="pdftxt">
           <small>Sanskrit (read from the page)</small>
-          <p lang="sa" style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}>{u.mula}</p>
+          <p lang="sa" style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}><Marked text={u.mula} notes={u.notes} target="mula" /></p>
           <small>{u.language || 'Commentary'} commentary {u.hasTika ? '' : '(none found)'}</small>
-          <p style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}>{u.tika}</p>
+          <p style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}><Marked text={u.tika} notes={u.notes} target="tika" /></p>
+          <NotesPanel u={u} />
           {real(u).filter(hint).map((f) => <div key={f}><small><b>{f}</b>: {hint(f)}</small></div>)}
         </div>
       </div>
@@ -432,7 +470,7 @@ function AllTab({api, post}) {
               {canPick(cur) && <button className="ok" disabled={busy} onClick={() => publish([cur.id])}>Publish this chapter</button>}
             </div>
             {!shownUnits.length && <div className="card">Nothing to show in this view.</div>}
-            {shownUnits.slice(0, count).map((u) => <ReadVerse key={u._key} u={u} data={data} />)}
+            {shownUnits.slice(0, count).map((u) => <div key={u._key}><SectionBanner u={u} data={data} /><ReadVerse u={u} data={data} /></div>)}
             {shownUnits.length > count && <button className="alt" onClick={() => setCount(count + PAGE)}>Show {Math.min(PAGE, shownUnits.length - count)} more ({shownUnits.length - count} left)</button>}
           </>
         )}
@@ -475,13 +513,14 @@ export default function PdfReview({me, api, post}) {
     <main className="wide">
       <div style={{gridColumn: '1 / -1'}}>
         <div className="chips">
-          {[['review', 'Chapters'], ['all', 'Drafts & published'], ['info', 'Book info'], ['history', 'History']].map(([k, l]) => (
+          {[['review', 'Chapters'], ['all', 'Drafts & published'], ['map', 'Map pages'], ['info', 'Book info'], ['history', 'History']].map(([k, l]) => (
             <button key={k} className={'chip' + (sub === k ? ' on' : '')} onClick={() => setSub(k)}>{l}</button>
           ))}
         </div>
       </div>
       {sub === 'review' && <ReviewTab me={me} api={api} post={post} />}
       {sub === 'all' && <AllTab api={api} post={post} />}
+      {sub === 'map' && <PdfMap api={api} post={post} />}
       {sub === 'info' && <InfoTab me={me} api={api} post={post} />}
       {sub === 'history' && <HistoryTab api={api} />}
     </main>
