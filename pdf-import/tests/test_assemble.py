@@ -159,3 +159,49 @@ im = Image.new("L", (800, 1000), 255); dr = ImageDraw.Draw(im)
 for y in range(100, 900, 40): dr.rectangle([80, y, 720, y + 12], fill=0)
 buf = io.BytesIO(); im.rotate(2, fillcolor=255).save(buf, "JPEG"); out = m.clean_image(buf.getvalue()); assert Image.open(io.BytesIO(out)).format == "JPEG"
 print("all tests passed")
+
+# ---- missed / unnumbered / misread chapter headings must not merge or overwrite chapters ----
+def _mk(nums, title_blocks):
+    return {"_page": 1, "blocks": title_blocks}
+def _verses(a, b):
+    out = []
+    for i in range(a, b + 1):
+        out.append({"kind": "mula", "text": f"श्लोक {i} ॥", "number": i})
+        out.append({"kind": "tika", "text": f"अर्थ {i}", "number": i})
+    return out
+pg = [
+    {"_page": 1, "blocks": [{"kind": "chapter_title", "text": "प्रथमोऽध्यायः", "number": 1}] + _verses(1, 9)},
+    {"_page": 2, "blocks": [{"kind": "chapter_title", "text": "द्वितीयोऽध्यायः", "number": 2}] + _verses(1, 3)},
+    {"_page": 3, "blocks": [{"kind": "chapter_title", "text": "द्वितीयोऽध्यायः", "number": 2}] + _verses(4, 5)},          # running header repeated
+    {"_page": 4, "blocks": [{"kind": "chapter_title", "text": "शोधनाध्यायः", "number": None}] + _verses(1, 4)},           # number not read -> 3
+    {"_page": 5, "blocks": [{"kind": "chapter_title", "text": "गुटिकाध्यायः", "number": 3}] + _verses(1, 10)},            # misread: 3 already exists -> 4
+    {"_page": 6, "blocks": _verses(1, 6)},                                                                            # heading missed entirely -> 5
+]
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); (d / "pages").mkdir()
+    for p in pg:
+        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False))
+    ch = m.assemble(d / "pages", d / "chapters", d / "report.txt", quiet=True)
+    assert [c["chapter"] for c in ch] == [1, 2, 3, 4, 5], [c["chapter"] for c in ch]
+    assert [len([v for v in c["verses"] if v["number"]]) for c in ch] == [9, 5, 4, 10, 6]
+    assert len(list((d / "chapters").glob("chapter-*.json"))) == 5                 # nothing overwritten
+
+# ---- a table of contents that lists "adhyaya N" headings (no verses) must not create empty chapters or shift numbers ----
+toc = {"_page": 1, "blocks": [{"kind": "chapter_title", "text": f"अध्याय {i}", "number": i} for i in (1, 2, 3, 4, 5)]}
+real = [
+    {"_page": 2, "blocks": [{"kind": "chapter_title", "text": "प्रथमोऽध्यायः", "number": 1}] + _verses(1, 9)},
+    {"_page": 3, "blocks": [{"kind": "chapter_title", "text": "द्वितीयोऽध्यायः", "number": 2}] + _verses(1, 9)},
+    {"_page": 4, "blocks": _verses(1, 5)},                                      # heading of 3 missed -> must become 3, not 6
+    {"_page": 5, "blocks": [{"kind": "chapter_title", "text": "पञ्चमोऽध्यायः", "number": 5}] + _verses(1, 4)},   # 4 never found
+]
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); (d / "pages").mkdir()
+    for p in [toc] + real:
+        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False))
+    (d / "chapters").mkdir(); (d / "chapters" / "chapter-04.json").write_text("{}")   # stale file from an earlier assemble
+    ch = m.assemble(d / "pages", d / "chapters", d / "report.txt", quiet=True)
+    assert [c["chapter"] for c in ch] == [1, 2, 3, 5], [c["chapter"] for c in ch]
+    assert ch[0]["chapterName"] == "प्रथमोऽध्यायः"
+    assert sorted(f.name for f in (d / "chapters").glob("chapter-*.json")) == ["chapter-01.json", "chapter-02.json", "chapter-03.json", "chapter-05.json"]
+    assert "chapters not found in the book: 4" in (d / "report.txt").read_text(encoding="utf-8")
+print("toc test ok")

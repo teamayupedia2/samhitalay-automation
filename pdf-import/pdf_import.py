@@ -589,6 +589,11 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             print(f"assemble: none of the {titles} chapter titles has a number; numbering them 1..{titles} in reading order", flush=True)
     auto_n = 0
 
+    def next_free(n: int) -> int:
+        while any(c["chapter"] == n and c["verses"] for c in chapters):
+            n += 1
+        return n
+
     def flush_unnumbered(where: str):
         nonlocal mula_buf, tika_buf, mula_pages, mula_boxes
         if ch is not None and mula_buf.strip():
@@ -607,12 +612,36 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             kind, text, num = b["kind"], b["text"], b.get("number")
             if kind == "chapter_title":
                 n = _chapter_number(text, num)
+                note = None
                 if n is None and auto_number:
                     auto_n += 1; n = auto_n
+                if n is None and ch is not None and ch["verses"]:
+                    # heading seen but the number was not read: it is the next adhyaya after the current one
+                    n = next_free(ch["chapter"] + 1); note = "number-guessed"
+                    issues.append(f"p{pno}: chapter title without number, numbered {n} (check): {text}")
                 if n is None:
                     issues.append(f"p{pno}: chapter title without number: {text}"); continue
+                if ch is not None and n == ch["chapter"] and (not ch["verses"] or text.strip(" ।") == ch["chapterName"]):
+                    # the same heading again right after itself (running page header), or a longer heading line of an
+                    # empty entry: the same chapter, not a new one. (A DIFFERENT heading with the same number after
+                    # verses is a misread number and is renumbered below.)
+                    if not ch["verses"]:
+                        ch["chapterName"] = text.strip(" ।") or ch["chapterName"]; ch["startPage"] = pno
+                    else:
+                        issues.append(f"p{pno}: chapter title {n} repeated, kept in the same chapter")
+                    continue
                 flush_unnumbered("chapter title")
+                # a table of contents lists "अध्याय १ ... अध्याय ६०" as headings with no verses: the real heading replaces that entry
+                chapters[:] = [c for c in chapters if not (c["chapter"] == n and not c["verses"])]
+                if any(c["chapter"] == n for c in chapters):
+                    # a misread number would make two chapters share one file and the later one would overwrite the earlier
+                    fixed = next_free((ch["chapter"] if ch else n) + 1)
+                    issues.append(f"p{pno}: chapter title read as {n} but {n} already exists, numbered {fixed} (check): {text}")
+                    n = fixed; note = "number-changed"
+                    chapters[:] = [c for c in chapters if not (c["chapter"] == n and not c["verses"])]
                 ch = {"chapter": n, "chapterName": text.strip(" ।"), "verses": [], "startPage": pno}
+                if note:
+                    ch["numberNote"] = note
                 chapters.append(ch)
                 heading = None
             elif ch is None:
@@ -620,6 +649,13 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             elif kind == "section_heading":
                 heading = text.strip(" ।") or None
             elif kind == "mula":
+                if num == 1 and max([v["number"] for v in ch["verses"] if v["number"] is not None], default=0) >= 8:
+                    # verse numbering starts again at 1 inside a long chapter: the next adhyaya's heading was not recognised
+                    n = next_free(ch["chapter"] + 1)
+                    chapters[:] = [c for c in chapters if not (c["chapter"] == n and not c["verses"])]
+                    ch = {"chapter": n, "chapterName": f"Adhyaya {n}", "verses": [], "startPage": pno, "numberNote": "split-by-verse-numbers"}
+                    chapters.append(ch); heading = None
+                    issues.append(f"p{pno}: verse numbers restarted at 1, started chapter {n} here (heading not recognised; check)")
                 if not mula_buf:
                     mula_pages = [pno]
                 elif pno not in mula_pages:
@@ -652,8 +688,19 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
     if tika_buf.strip() and ch:
         issues.append(f"Adhyaya {ch['chapter']}: trailing tika without number: {tika_buf[:60]}...")
 
+    empty = sorted(c["chapter"] for c in chapters if not c["verses"])
+    if empty:
+        issues.append(f"left out, no verses found (usually table-of-contents entries): chapters {', '.join(map(str, empty))}")
+    chapters[:] = sorted((c for c in chapters if c["verses"]), key=lambda c: c["chapter"])
+    if chapters:
+        have = {c["chapter"] for c in chapters}
+        absent = [i for i in range(1, max(have) + 1) if i not in have]
+        if absent:
+            issues.append(f"chapters not found in the book: {', '.join(map(str, absent))} (no heading and no verse restart gave a sign of them)")
     # quality checks per chapter
     chapters_dir.mkdir(parents=True, exist_ok=True)
+    for old in chapters_dir.glob("chapter-*.json"):      # files of an earlier assemble must not be pushed again
+        old.unlink()
     for c in chapters:
         nums = [v["number"] for v in c["verses"] if v["number"] is not None]
         prev = 0
