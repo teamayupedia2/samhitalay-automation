@@ -295,6 +295,152 @@ function InfoTab({me, api, post}) {
   )
 }
 
+
+// read-only verse: used for drafts, which cannot be edited here (publish first, then review and edit under "Chapters")
+function ReadVerse({u, data}) {
+  const [shown, setShown] = useState(u.page || (u.pages || [])[0] || 1)
+  return (
+    <div className="card">
+      <div className="vhead2">
+        <b>{u.citation}</b>
+        {u.flags.map((f) => <span key={f} className={'flag' + (isEdit(f) ? ' edited' : '')} title={hint(f)}>{f}</span>)}
+      </div>
+      <div className="pdfgrid">
+        <PageViewer pages={u.pages} shown={shown} setShown={setShown} urls={data.pages} sourceUrl={data.sourceUrl} boxes={u.boxes} />
+        <div className="pdftxt">
+          <small>Sanskrit (read from the page)</small>
+          <p lang="sa" style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}>{u.mula}</p>
+          <small>{u.language || 'Commentary'} commentary {u.hasTika ? '' : '(none found)'}</small>
+          <p style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}>{u.tika}</p>
+          {real(u).filter(hint).map((f) => <div key={f}><small><b>{f}</b>: {hint(f)}</small></div>)}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+const STATE = {draft: 'Draft (not published)', both: 'Published + newer draft', published: 'Published'}
+const PAGE = 15
+
+// every imported chapter, Studio drafts included: look at flagged / all verses, publish drafts in one click
+function AllTab({api, post}) {
+  const [books, setBooks] = useState(null)
+  const [sel, setSel] = useState(new Set())
+  const [incl, setIncl] = useState(false)          // also replace published chapters that were approved / edited
+  const [cur, setCur] = useState(null)
+  const [data, setData] = useState(null)
+  const [mode, setMode] = useState('flagged')
+  const [count, setCount] = useState(PAGE)
+  const [busy, setBusy] = useState(false)
+  const [log, setLog] = useState([])
+  const [msg, setMsg] = useState('')
+  const load = () => api('/api/pdf/all').then(setBooks).catch((e) => setMsg(e.message))
+  useEffect(() => { load() }, [])
+  const all = (books || []).flatMap((b) => b.chapters)
+  const canPick = (c) => c.state !== 'published' && !c.empty && (!c.blocked || incl)
+  const emptyDrafts = all.filter((c) => c.state !== 'published' && c.empty)
+  const toggle = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
+  const pick = (list) => setSel((s) => { const n = new Set(s); list.filter(canPick).forEach((c) => n.add(c.id)); return n })
+  const open = (c) => {
+    setCur(c); setData(null); setMode(c.flagged ? 'flagged' : 'all'); setCount(PAGE); setMsg('')
+    api(`/api/pdf/chapters/${encodeURIComponent(c.viewId)}`).then(setData).catch((e) => setMsg(e.message))
+  }
+  const publish = async (only) => {
+    const ids = (only || [...sel]).filter((id) => all.some((c) => c.id === id && canPick(c)))
+    if (!ids.length) return
+    const verses = all.filter((c) => ids.includes(c.id)).reduce((n, c) => n + c.units, 0)
+    if (!confirm(`Publish ${ids.length} chapter${ids.length > 1 ? 's' : ''} (${verses} verses)?\n\nThey then appear under "Chapters" to be reviewed and approved. Nothing goes to the public page until you approve it there.`
+      + (incl ? '\n\nChapters that already exist as approved or edited will be REPLACED by the draft.' : ''))) return
+    setBusy(true); setMsg(''); const results = []
+    for (const id of ids) {              // one chapter per request: keeps every request small
+      try { const r = await post('/api/pdf/publish', {id, overwrite: incl}); results.push({id, ok: true, text: `published, ${r.verses} verses`}) }
+      catch (e) { results.push({id, ok: false, text: e.message}) }
+      setLog([...results])
+    }
+    setBusy(false); setSel(new Set()); setCur(null); setData(null); load()
+  }
+  const discard = async () => {
+    if (!emptyDrafts.length || !confirm(`Discard ${emptyDrafts.length} draft(s) that have no verses?\n\nThey are leftovers (for example table-of-contents entries). Published chapters are not touched.`)) return
+    setBusy(true); const results = []
+    for (const c of emptyDrafts) {
+      try { await post('/api/pdf/discard', {id: c.id}); results.push({id: c.id, ok: true, text: 'draft discarded'}) }
+      catch (e) { results.push({id: c.id, ok: false, text: e.message}) }
+      setLog([...results])
+    }
+    setBusy(false); load()
+  }
+  const flaggedN = data ? data.units.filter((u) => real(u).length).length : 0
+  const shownUnits = !data ? [] : mode === 'flagged' ? data.units.filter((u) => real(u).length) : data.units
+  const nSel = [...sel].filter((id) => all.some((c) => c.id === id && canPick(c))).length
+  const name = (c) => `${c.title}${c.chapterName ? ` - ${c.chapterName}` : ''}`
+  return (
+    <div className="allgrid">
+      <div>
+        <div className="card">
+          <b>All imported chapters</b><br />
+          <small>{books ? `${all.length} chapters · ${all.filter((c) => c.state !== 'published').length} are drafts` : '…'}</small>
+          <div className="chips">
+            <button className="alt" disabled={busy} onClick={() => pick(all)}>Select all drafts</button>
+            <button className="alt" disabled={busy || !sel.size} onClick={() => setSel(new Set())}>Select none</button>
+          </div>
+          <label><small><input type="checkbox" checked={incl} onChange={(e) => { setIncl(e.target.checked); if (!e.target.checked) setSel(new Set()) }} /> Also replace chapters that are already published and approved/edited</small></label>
+          <button className="ok" style={{width: '100%', marginTop: 8}} disabled={busy || !nSel} onClick={() => publish()}>{busy ? 'Working…' : `Publish selected (${nSel})`}</button>
+          {emptyDrafts.length > 0 && <button className="alt" style={{width: '100%', marginTop: 6}} disabled={busy} onClick={discard}>Discard {emptyDrafts.length} empty draft(s)</button>}
+        </div>
+        {log.length > 0 && (
+          <div className="card"><b>Result</b> <small>{log.filter((r) => r.ok).length} done · {log.filter((r) => !r.ok).length} not done</small>
+            {log.map((r) => <div key={r.id}><small>{r.ok ? '✔' : '✖'} {r.id.replace(/^chapter-/, '')}: {r.text}</small></div>)}
+          </div>
+        )}
+        {msg && !data && <div className="card">{msg}</div>}
+        {(books || []).map((b) => (
+          <div key={b.code} className="card">
+            <div className="book">{b.en}{b.sa ? ` · ${b.sa}` : ''}</div>
+            <small>{b.chapters.length} chapters · {b.units} verses · {b.flagged} flagged · {b.drafts} drafts</small>
+            <div className="chips">
+              <button className="alt" disabled={busy} onClick={() => pick(b.chapters)}>Select this book's drafts</button>
+            </div>
+            {b.chapters.map((c) => (
+              <div key={c.id} className={'item' + (cur?.id === c.id ? ' on' : '')} style={{display: 'flex', gap: 8, alignItems: 'flex-start'}}>
+                <input type="checkbox" style={{marginTop: 4}} disabled={busy || !canPick(c)} checked={sel.has(c.id)} onChange={() => toggle(c.id)}
+                  title={c.state === 'published' ? 'Already published' : c.empty ? 'No verses in this draft' : c.blocked && !incl ? `Not selectable: published version ${c.blocked}` : ''} />
+                <div style={{flex: 1}} onClick={() => open(c)}>
+                  {name(c)}<br />
+                  <small>{c.units} verses · {c.flagged} flagged · {STATE[c.state]}{c.state !== 'draft' && c.status ? ` · ${c.status}` : ''}</small>
+                  {c.empty && <><br /><small>no verses found</small></>}
+                  {c.blocked && <><br /><small>published version {c.blocked}</small></>}
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div>
+        {!cur && !msg && <div className="card">Pick a chapter on the left to see its verses. Tick chapters to publish them.</div>}
+        {cur && !data && !msg && <div className="card">Loading…</div>}
+        {cur && msg && !data && <div className="card">{msg}</div>}
+        {data && (
+          <>
+            <div className="card">
+              <div className="book">{data.book}{data.bookSa ? ` · ${data.bookSa}` : ''}</div>
+              <b>{name(cur)}</b> <small>{STATE[cur.state]}</small><br />
+              <small>{data.units.length} verses · {flaggedN} flagged{cur.state === 'published' ? ' · edit and approve it under "Chapters"' : ' · drafts are read-only here; publish it, then review and edit under "Chapters"'}</small>
+              <div className="chips">
+                <button className={'chip' + (mode === 'flagged' ? ' on' : '')} onClick={() => { setMode('flagged'); setCount(PAGE) }}>Flagged only ({flaggedN})</button>
+                <button className={'chip' + (mode === 'all' ? ' on' : '')} onClick={() => { setMode('all'); setCount(PAGE) }}>All verses ({data.units.length})</button>
+              </div>
+              {canPick(cur) && <button className="ok" disabled={busy} onClick={() => publish([cur.id])}>Publish this chapter</button>}
+            </div>
+            {!shownUnits.length && <div className="card">Nothing to show in this view.</div>}
+            {shownUnits.slice(0, count).map((u) => <ReadVerse key={u._key} u={u} data={data} />)}
+            {shownUnits.length > count && <button className="alt" onClick={() => setCount(count + PAGE)}>Show {Math.min(PAGE, shownUnits.length - count)} more ({shownUnits.length - count} left)</button>}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function HistoryTab({api}) {
   const [h, setH] = useState(null)
   const [err, setErr] = useState('')
@@ -329,12 +475,13 @@ export default function PdfReview({me, api, post}) {
     <main className="wide">
       <div style={{gridColumn: '1 / -1'}}>
         <div className="chips">
-          {[['review', 'Chapters'], ['info', 'Book info'], ['history', 'History']].map(([k, l]) => (
+          {[['review', 'Chapters'], ['all', 'Drafts & published'], ['info', 'Book info'], ['history', 'History']].map(([k, l]) => (
             <button key={k} className={'chip' + (sub === k ? ' on' : '')} onClick={() => setSub(k)}>{l}</button>
           ))}
         </div>
       </div>
       {sub === 'review' && <ReviewTab me={me} api={api} post={post} />}
+      {sub === 'all' && <AllTab api={api} post={post} />}
       {sub === 'info' && <InfoTab me={me} api={api} post={post} />}
       {sub === 'history' && <HistoryTab api={api} />}
     </main>

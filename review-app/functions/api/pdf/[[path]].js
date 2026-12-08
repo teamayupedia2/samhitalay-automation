@@ -6,7 +6,8 @@
 //       -> approving a chapter starts the daily AI job right away
 //   TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, or N8N_WEBHOOK_URL (+ N8N_WEBHOOK_HEADER / N8N_WEBHOOK_SECRET) -> a message
 import {json} from '../../../lib/session.js'
-import {bookInfo} from '../../../lib/catalog.js'
+import {bookInfo, withBook} from '../../../lib/catalog.js'
+import {ALL_Q, GRANTHS_Q, groupAll, publishDraft, discardEmptyDraft} from '../../../lib/pdfdrafts.js'
 
 const KEY_RE = /^[A-Za-z0-9_-]{1,64}$/
 const CODE_RE = /^[A-Z0-9_]{1,60}$/
@@ -178,6 +179,19 @@ export async function onRequest({request, env, data}) {
       const label = `${d.samhita || ''} ${d.title || ''}`.trim()
       const sent = await handoff(env, approve ? `✅ ${label} approved by ${data.reviewer}. The AI job can now enrich it.` : `🔁 ${label} rejected by ${data.reviewer}: it will be read again.`, approve)
       return json({ok: true, ...sent})
+    }
+
+    // ---- every imported chapter (Studio drafts included) and one-click publishing of drafts
+    if (request.method === 'GET' && path === '/api/pdf/all') {
+      const [rows, granths] = await Promise.all([sq(ALL_Q), sq(GRANTHS_Q)])
+      return json(groupAll(rows, granths, (code) => withBook({samhitaCode: code})))
+    }
+    if (request.method === 'POST' && (path === '/api/pdf/publish' || path === '/api/pdf/discard')) {
+      const body = await request.json().catch(() => ({}))
+      const r = path === '/api/pdf/publish'
+        ? await publishDraft({sq, mutate, id: body.id, overwrite: body.overwrite === true})
+        : await discardEmptyDraft({sq, mutate, id: body.id})
+      return json(r.body, r.status)
     }
 
     // ---- book info for the public page of each granth
