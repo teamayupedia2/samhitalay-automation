@@ -52,7 +52,7 @@ export default function AddBook({api, post}) {
         const q = new URLSearchParams({name: f.name.trim(), language: f.language, code, filename: file.name})
         await upload('/api/import?' + q, file, setPct)
       }
-      setMsg({ok: true, text: `Started: ${f.name.trim()}. The first pages appear in a few minutes; the chapters show in the "PDF review" tab when every page is read.`})
+      setMsg({ok: true, text: `Started: ${f.name.trim()}. The first pages appear in a few minutes; follow progress in the "My imports" tab. The chapters show in "PDF review" when every page is read.`})
       setF({name: '', language: f.language, url: ''}); setFile(null)
       setTimeout(loadRuns, 4000)
     } catch (x) { setMsg({ok: false, text: x.message}) }

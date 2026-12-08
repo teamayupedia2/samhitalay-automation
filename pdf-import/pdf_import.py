@@ -1352,6 +1352,32 @@ def pdf_for(name: str) -> Path | None:
     return None
 
 # --------------------------------------------------------------------------------------------
+# Import tracker: one small `pdfImportJob-<book>` document per book in Sanity, so the review site ("My imports" tab)
+# can show every requested PDF with its status, pages read and the link to open it. Best effort: it never stops a run.
+# --------------------------------------------------------------------------------------------
+
+def report_job(name: str, status: str, **fields):
+    """status: queued | downloading | reading | waiting (quota) | assembling | pushed | needs-map | error"""
+    if not (os.environ.get("SANITY_PROJECT_ID") and os.environ.get("SANITY_TOKEN")):
+        return
+    try:
+        run_id, repo = os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_REPOSITORY", "")
+        doc_id = f"pdfImportJob-{slugify(name)}"
+        now = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        s = fields.pop("_sanity", None) or Sanity()
+        sets = {"status": status, "updatedAt": now, "book": BOOK.get("samhita") or name, "code": BOOK.get("samhitaCode", ""),
+                "sourceUrl": BOOK.get("url") or BOOK.get("source") or "", "language": BOOK.get("translationLanguage", ""),
+                "inCatalog": bool(BOOK.get("inCatalog", True))}
+        if run_id and repo:
+            sets["lastRunUrl"] = f"https://github.com/{repo}/actions/runs/{run_id}"
+        sets.update({k: v for k, v in fields.items() if v is not None})
+        s.mutate([{"createIfNotExists": {"_id": doc_id, "_type": "pdfImportJob", "name": name, "slug": slugify(name), "requestedAt": now}},
+                  {"patch": {"id": doc_id, "set": sets}}])
+    except Exception as e:                                   # tracking must never break the import
+        print(f"[{name}] import tracker not updated ({str(e)[:100]})")
+
+
+# --------------------------------------------------------------------------------------------
 # auto: the scheduled mode. For every book in books/ whose PDF exists: OCR what is missing (capped per run);
 # once EVERY page is done: assemble, then push according to AUTO_PUSH (off | draft | live).
 # --------------------------------------------------------------------------------------------
@@ -1530,9 +1556,16 @@ def auto(args) -> int:
     pool, problems, rows, gained = None, 0, [], 0
     for name in only:
         load_book(name)
-        pdf = pdf_for(name)
+        report_job(name, "downloading")
+        try:
+            pdf = pdf_for(name)
+        except (SystemExit, Exception) as e:                # a bad link must not stop the other books
+            why = str(e)[:200] or "download failed"
+            print(f"[{name}] could not get the PDF: {why}"); problems += 1
+            report_job(name, "error", message=f"Could not download the PDF: {why}"); continue
         if not pdf:
-            print(f"[{name}] no PDF in pdfs/ and no link; skipped"); continue
+            print(f"[{name}] no PDF in pdfs/ and no link; skipped")
+            report_job(name, "error", message="No PDF file and no link for this book"); continue
         out = _cache(name); pages_dir, chapters_dir = out / "pages", out / "chapters"
         row = {"book": name}; rows.append(row)
         print(f"[{name}] {pdf}")
@@ -1540,6 +1573,7 @@ def auto(args) -> int:
             print(f"[{name}] note: {BOOK['samhitaCode']} is not in structure.ts; add it there so the Studio and site list it")
         split_pdf(pdf, pages_dir)
         pull_manual_pages(pages_dir)
+        report_job(name, "reading", pagesRead=_counts(name)[0], pagesTotal=_counts(name)[1], message="")
         force_map = bool(BOOK.get("mapManually")) or os.environ.get("MAP_CODE", "").strip() == BOOK["samhitaCode"] \
             or os.environ.get("PDF_MAP_PAGES", "").lower() == "all"
         pool = pool or make_pool(args.rpm)
@@ -1556,7 +1590,10 @@ def auto(args) -> int:
             try: publish_pages(name, pages_dir)
             except Exception as e: print(f"[{name}] map tool: pages not sent ({str(e)[:120]})")
         if done < total:
-            print(f"[{name}] not finished; the next run continues"); continue
+            print(f"[{name}] not finished; the next run continues")
+            report_job(name, "waiting" if problems else "reading", pagesRead=done, pagesTotal=total,
+                       message="Continues in the next run (every 6 hours or when you press Start)" ); continue
+        report_job(name, "assembling", pagesRead=done, pagesTotal=total, message="")
         if os.environ.get("PDF_RETRY", "on").lower() != "off":
             tried, kept = retry_flagged(pages_dir, out, pool, args.model, int(os.environ.get("PDF_RETRY_MAX_PAGES", "40")))
             row["retry"] = f"{tried} ({kept})"
@@ -1571,8 +1608,12 @@ def auto(args) -> int:
             except Exception as e:
                 print(f"[{name}] map tool: pages not sent ({str(e)[:120]})")
             row.update(flagged=0, pushed="no chapters (map by hand)"); problems += 1
+            report_job(name, "needs-map", pagesRead=done, pagesTotal=total, chapters=0,
+                       message="All pages read, but no chapter headings were found. Use PDF review > Map pages.")
             continue
         row["flagged"] = sum(c["flagged"] for c in chapters)
+        report_job(name, "assembling", pagesRead=done, pagesTotal=total, chapters=len(chapters),
+                   verses=sum(c["verseCount"] for c in chapters), flaggedVerses=row["flagged"])
         flag_note = f"{len(chapters)} chapters, {sum(c['verseCount'] for c in chapters)} verses, {row['flagged']} flagged"
         if not (out / "notified_ocr").exists():
             notify.send(f"📖 {BOOK['samhita']}: all {total} pages read. {flag_note}." + (f" Review: {review}" if review else ""))
@@ -1590,13 +1631,16 @@ def auto(args) -> int:
                 (out / "redo_pending.json").write_text("{}")
             if marker.exists() and marker.read_text().strip() == f"{mode}:{digest}":
                 print(f"[{name}] already pushed ({mode}), nothing changed"); row["pushed"] = "up to date"
+                report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(chapters), pushedMode=mode, message="")
             else:
                 try:
                     push(chapters_dir, True, False, mode == "draft", None)
                 except SystemExit as e:                       # one book's push problem must not stop the other books
                     print(f"[{name}] push failed: {e}"); row["pushed"] = "failed"; problems += 1
+                    report_job(name, "error", message=f"Push to Sanity failed: {str(e)[:150]}")
                 else:
                     marker.write_text(f"{mode}:{digest}"); row["pushed"] = mode
+                    report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(chapters), pushedMode=mode, message="")
                     notify.send(f"✅ {BOOK['samhita']}: {len(chapters)} chapters sent to Sanity ({mode})." + (f" Review: {review}" if review else ""))
     if problems:
         notify.send(f"⚠️ PDF import: {problems} page(s) could not be read this run (quota or errors). The next run retries them.")

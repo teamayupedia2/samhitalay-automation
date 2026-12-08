@@ -4,6 +4,9 @@
 //        -> the PDF is stored as a file in Sanity assets, then the "PDF import" GitHub workflow is started with its link
 //   POST /api/import      JSON {url, name, language, code}      -> the workflow is started with that link
 //   GET  /api/import/runs                                       -> the last runs of the workflow (status + link to the log)
+//   GET  /api/import/jobs                                       -> every requested book: status, pages read, chapters, link to open the PDF
+//   POST /api/import/continue  JSON {slug}                      -> run the importer again for that book now
+//   (each request is also written to Sanity as a `pdfImportJob-<slug>` document; the importer updates it as it reads pages)
 //
 // Variables (Cloudflare Pages > Settings > Variables and secrets), in addition to SANITY_PROJECT_ID / SANITY_TOKEN:
 //   GITHUB_TOKEN   (Secret) fine-grained token, only this repo, permission "Actions: Read and write"
@@ -26,6 +29,44 @@ function missing(env) {
 }
 
 const clean = (s, max) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max)
+
+
+const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'book'   // same rule as pdf_import.py
+
+const sanityBase = (env) => `https://${env.SANITY_PROJECT_ID}.api.sanity.io/v2024-01-01/data`
+const ds = (env) => env.SANITY_DATASET || 'production'
+
+async function sanityMutate(env, mutations) {
+  const r = await fetch(`${sanityBase(env)}/mutate/${ds(env)}`, {
+    method: 'POST', headers: {Authorization: `Bearer ${env.SANITY_TOKEN}`, 'Content-Type': 'application/json'}, body: JSON.stringify({mutations}),
+  })
+  if (!r.ok) throw new Error(`Sanity ${r.status}: ${(await r.text()).slice(0, 200)}`)
+}
+
+async function sanityQuery(env, query) {
+  const r = await fetch(`${sanityBase(env)}/query/${ds(env)}?${new URLSearchParams({query})}`, {headers: {Authorization: `Bearer ${env.SANITY_TOKEN}`}})
+  if (!r.ok) throw new Error(`Sanity ${r.status}: ${(await r.text()).slice(0, 200)}`)
+  return (await r.json()).result
+}
+
+// the request is recorded first, so it shows in "My imports" even before the GitHub run has started
+async function recordRequest(env, {name, language, code, url, kind, by}) {
+  const id = `pdfImportJob-${slugify(name)}`, now = new Date().toISOString()
+  await sanityMutate(env, [
+    {createIfNotExists: {_id: id, _type: 'pdfImportJob', name, slug: slugify(name), requestedAt: now}},
+    {patch: {id, set: {status: 'queued', message: 'Waiting for the importer to start', book: name, language, sourceUrl: url, sourceKind: kind,
+      requestedBy: by || '', requestedAt: now, updatedAt: now, ...(code ? {code} : {})}}},
+  ])
+}
+
+const JOBS_Q = `*[_type == "pdfImportJob"] | order(requestedAt desc)[0...100]{
+  _id, name, slug, book, code, language, sourceUrl, sourceKind, status, message, pagesRead, pagesTotal, chapters, verses, flaggedVerses,
+  pushedMode, requestedAt, requestedBy, updatedAt, lastRunUrl, inCatalog,
+  "chLive": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && defined(pdfImport) && !(_id in path("drafts.**"))]),
+  "chDraft": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && _id in path("drafts.**")]),
+  "chUnreviewed": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && pdfImport.reviewStatus == "unreviewed" && !(_id in path("drafts.**"))]),
+  "chApproved": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && pdfImport.reviewStatus == "approved" && !(_id in path("drafts.**"))])
+}`
 
 async function dispatch(env, inputs) {
   const wf = env.IMPORT_WORKFLOW || 'pdf-import.yml'
@@ -50,6 +91,21 @@ export async function onRequest({request, env, data}) {
     if (!r.ok) return json({error: `GitHub said ${r.status}`}, 502)
     const j = await r.json()
     return json({runs: (j.workflow_runs || []).map((x) => ({id: x.id, status: x.status, conclusion: x.conclusion, at: x.created_at, event: x.event, link: x.html_url}))})
+  }
+
+  if (request.method === 'GET' && path === '/api/import/jobs') {
+    try { return json({jobs: await sanityQuery(env, JOBS_Q)}) } catch (e) { return json({error: String(e.message || e)}, 502) }
+  }
+
+  if (request.method === 'POST' && path === '/api/import/continue') {
+    const b = await request.json().catch(() => ({}))
+    const slug = clean(b.slug, 120).toLowerCase().replace(/[^a-z0-9-]/g, '')
+    if (!slug) return json({error: 'Which book?'}, 400)
+    try {
+      await dispatch(env, {books: slug})
+      await sanityMutate(env, [{patch: {id: `pdfImportJob-${slug}`, set: {status: 'queued', message: 'Started again by ' + (data.reviewer || 'a reviewer'), updatedAt: new Date().toISOString()}}}]).catch(() => {})
+      return json({ok: true})
+    } catch (e) { return json({error: String(e.message || e)}, 500) }
   }
 
   if (request.method !== 'POST' || path !== '/api/import') return json({error: 'Not found'}, 404)
@@ -80,7 +136,9 @@ export async function onRequest({request, env, data}) {
       if (!/^https?:\/\//i.test(bookUrl)) return json({error: 'The link must start with http:// or https://'}, 400)
       if (!name) return json({error: 'Give the book a name first.'}, 400)
     }
+    const kind = ctype.startsWith('application/pdf') ? 'upload' : 'link'
     await dispatch(env, {url: bookUrl, name, language, code})
+    await recordRequest(env, {name, language, code, url: bookUrl, kind, by: data.reviewer}).catch(() => {})   // tracking never blocks the import
     return json({ok: true, started: name, by: data.reviewer || '', source: bookUrl})
   } catch (e) {
     return json({error: String(e.message || e)}, 500)

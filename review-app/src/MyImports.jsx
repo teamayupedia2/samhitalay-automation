@@ -1,0 +1,116 @@
+import {useEffect, useState} from 'react'
+
+// "My imports" tab: every PDF / link you asked for, with its status, how much is read, and a link to open the PDF.
+// Data: GET /api/import/jobs (the `pdfImportJob` documents the importer keeps up to date).
+const STATUS = {
+  queued: ['Queued', 'Waiting for the importer to start (usually under a minute).'],
+  downloading: ['Downloading PDF', 'The importer is fetching the PDF from your link.'],
+  reading: ['Reading pages', 'Pages are being read. Big books continue automatically every 6 hours.'],
+  waiting: ['Paused (quota / errors)', 'Some pages failed or the daily AI quota is used up. The next run continues by itself.'],
+  assembling: ['Building chapters', 'All pages are read; chapters are being built and checked.'],
+  pushed: ['Done: chapters ready', 'Chapters are in Sanity. Review them in the "PDF review" tab.'],
+  'needs-map': ['Needs your help', 'All pages were read but chapters could not be found automatically. Use PDF review > Map pages.'],
+  error: ['Problem', 'See the message below.'],
+}
+const COLOR = {queued: '#666', downloading: '#36c', reading: '#36c', waiting: '#b60', assembling: '#36c', pushed: '#1a7f37', 'needs-map': '#b60', error: '#c0392b'}
+
+const ago = (iso) => {
+  if (!iso) return ''
+  const m = Math.round((Date.now() - new Date(iso)) / 60000)
+  if (m < 1) return 'just now'
+  if (m < 60) return `${m} min ago`
+  if (m < 1440) return `${Math.round(m / 60)} h ago`
+  return new Date(iso).toLocaleDateString([], {dateStyle: 'medium'})
+}
+
+function Bar({done, total}) {
+  const pct = total ? Math.min(100, Math.round((done / total) * 100)) : 0
+  return (
+    <div title={`${done} of ${total || '?'} pages read`} style={{background: '#e6e2db', borderRadius: 6, height: 14, overflow: 'hidden', margin: '6px 0 2px'}}>
+      <div style={{width: pct + '%', height: '100%', background: pct === 100 ? '#1a7f37' : '#7a3b10', transition: 'width .4s'}} />
+    </div>
+  )
+}
+
+function Job({j, onContinue, busy}) {
+  const [label, hint] = STATUS[j.status] || [j.status || 'Unknown', '']
+  const total = j.pagesTotal || 0, done = j.pagesRead || 0
+  const complete = total > 0 && done >= total
+  const pct = total ? Math.round((done / total) * 100) : null
+  const stuck = ['queued', 'downloading'].includes(j.status) && Date.now() - new Date(j.updatedAt || j.requestedAt) > 15 * 60000
+  const canContinue = ['waiting', 'reading', 'error', 'needs-map', 'queued'].includes(j.status)
+  return (
+    <div className="card">
+      <div style={{display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap'}}>
+        <b>{j.book || j.name}</b>
+        <span style={{color: COLOR[j.status] || '#666', fontWeight: 600}} title={hint}>{label}</span>
+      </div>
+      <small className="muted">
+        {j.language || ''}{j.code ? ` · code ${j.code}` : ''}{j.inCatalog === false ? ' · not in your Studio list' : ''}
+        {j.requestedBy ? ` · requested by ${j.requestedBy}` : ''}{j.requestedAt ? ` · ${ago(j.requestedAt)}` : ''}
+      </small>
+
+      <Bar done={done} total={total} />
+      <small>
+        {total ? <>Pages read: <b>{done}/{total}</b> ({pct}%) · {complete ? 'complete ✔' : `${total - done} left`}</> : 'Page count not known yet (the importer has not opened the PDF).'}
+        {j.updatedAt ? <span className="muted"> · updated {ago(j.updatedAt)}</span> : null}
+      </small>
+
+      {(j.chapters != null || j.chLive > 0 || j.chDraft > 0) && (
+        <p style={{margin: '6px 0 0'}}>
+          <small>
+            Chapters built: <b>{j.chapters ?? j.chLive}</b>{j.verses != null ? ` · ${j.verses} verses` : ''}
+            {j.flaggedVerses != null ? ` · ${j.flaggedVerses} flagged for checking` : ''}
+            {(j.chLive + j.chDraft) > 0 && <> · in Sanity: {j.chLive} live{j.chDraft ? `, ${j.chDraft} draft` : ''} · review: {j.chApproved} approved, {j.chUnreviewed} waiting</>}
+          </small>
+        </p>
+      )}
+
+      {j.message && <p className={j.status === 'error' || j.status === 'needs-map' ? 'tag-no' : 'muted'} style={{margin: '6px 0 0'}}>{j.message}</p>}
+      {stuck && <p className="tag-no" style={{margin: '6px 0 0'}}>No progress for over 15 minutes. Open the run log; if the run failed, press "Run again".</p>}
+
+      <p style={{margin: '8px 0 0', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center'}}>
+        {j.sourceUrl && <a href={j.sourceUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">📄 Open the PDF</button></a>}
+        {j.lastRunUrl && <a href={j.lastRunUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">Run log</button></a>}
+        {canContinue && <button type="button" className="alt" disabled={busy === j.slug} onClick={() => onContinue(j.slug)}>{busy === j.slug ? 'Starting…' : 'Run again / continue'}</button>}
+        {j.sourceKind === 'upload' && <small className="muted">uploaded file</small>}
+      </p>
+    </div>
+  )
+}
+
+export default function MyImports({api, post}) {
+  const [jobs, setJobs] = useState(null)
+  const [err, setErr] = useState('')
+  const [busy, setBusy] = useState('')
+  const [note, setNote] = useState('')
+
+  const load = () => api('/api/import/jobs').then((r) => { setJobs(r.jobs || []); setErr('') }).catch((e) => setErr(e.message))
+  useEffect(() => {
+    load()
+    const t = setInterval(load, 30000)               // keeps itself fresh while the tab is open
+    return () => clearInterval(t)
+  }, [])
+
+  const cont = async (slug) => {
+    setBusy(slug); setNote('')
+    try { await post('/api/import/continue', {slug}); setNote('Started. Progress appears here in a few minutes.'); setTimeout(load, 4000) } catch (e) { setNote(e.message) }
+    setBusy('')
+  }
+
+  const total = jobs?.length || 0
+  const finished = jobs?.filter((j) => j.status === 'pushed').length || 0
+  return (
+    <main>
+      <div className="card">
+        <b>My imports</b> <button className="alt" onClick={load}>Refresh</button>
+        {jobs && <small className="muted"> {total} book{total === 1 ? '' : 's'} · {finished} finished</small>}
+        {err && <p className="tag-no">{err}</p>}
+        {note && <p className="muted">{note}</p>}
+        {jobs && !total && !err && <p className="muted">Nothing yet. Add a link or PDF in the "Add book" tab. Books started before this tab existed appear here after their next importer run.</p>}
+        {!jobs && !err && <p className="muted">Loading…</p>}
+      </div>
+      {jobs?.map((j) => <Job key={j._id} j={j} onContinue={cont} busy={busy} />)}
+    </main>
+  )
+}
