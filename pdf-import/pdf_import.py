@@ -558,14 +558,21 @@ def run_ocr(pages_dir: Path, model: str, workers: int, first: int, last: int | N
     live_keys = len([j for j in range(len(pool.keys)) if j not in pool.dead])
     workers = max(workers, min(live_keys, int(os.environ.get("PDF_OCR_MAX_WORKERS", "24"))))   # at least one request in flight per usable key
     print(f"ocr: {len(todo)} pages with {model}, {live_keys} usable key(s) of {len(pool.keys)}, {rpm} req/min/key, {workers} parallel", flush=True)
-    failed = 0
+    failed = failed_old = 0
+    old_names = {t[0].name for t in old}
     with cf.ThreadPoolExecutor(workers) as ex:
-        for msg in ex.map(lambda t: ocr_page(pool, model, *t), todo):
+        for t, msg in zip(todo, ex.map(lambda t: ocr_page(pool, model, *t), todo)):
             print("  ", msg, flush=True)
-            failed += "FAILED" in msg
-    LAST["read"] = len(todo) - failed
+            if "FAILED" in msg:
+                if t[0].name in old_names:
+                    failed_old += 1          # the old read is kept; reading it again is optional, so this is not a problem
+                else:
+                    failed += 1
+    LAST["read"] = len(todo) - failed - failed_old
     if failed:
         print(f"ocr: {failed} page(s) failed; run the same command again, finished pages are kept")
+    if failed_old:
+        print(f"ocr: {failed_old} page(s) could not be read again for footnotes; their old read is kept and the next run tries again")
     return failed
 
 # --------------------------------------------------------------------------------------------
@@ -607,8 +614,8 @@ def to_devanagari(text: str) -> str:
 
 def devanagari_for(kind: str, text: str) -> str:
     """Sanskrit kinds always; the commentary only when it is in a Devanagari language (else it keeps its own script)."""
-    if kind == "tika" and str(BOOK.get("translationLanguage") or "").strip().lower() not in _DEVA_LANGS:
-        return text
+    if kind in ("tika", "footnote", "reference") and str(BOOK.get("translationLanguage") or "").strip().lower() not in _DEVA_LANGS:
+        return text                                      # footnotes are written in the commentary's language
     return to_devanagari(text)
 
 
