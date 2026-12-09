@@ -32,6 +32,19 @@ on:
       code:
         description: "Book code from your Studio list (optional; empty = found by name)"
         default: ""
+      mode:
+        description: "'commentary' = attach this PDF's commentary to the chapters of the book (code) that already exist in Sanity"
+        default: ""
+      author:
+        description: "Commentary mode: name shown as the author of the commentary"
+        default: ""
+      first_sthana:
+        description: "Commentary mode: number of the sthana this PDF starts in (1-6), only used if the printed titles do not show it"
+        default: ""
+      attach:
+        description: "Commentary mode: really write to Sanity (otherwise only a dry run is made)"
+        type: boolean
+        default: false
       books:
         description: "Only these books (comma separated names from pdf-import/books/). Empty = all"
         default: ""
@@ -82,7 +95,7 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Offline tests
-        run: python tests/test_assemble.py && python tests/test_auto.py
+        run: python tests/test_assemble.py && python tests/test_auto.py && python tests/test_commentary.py
 
       - uses: actions/cache/restore@v4
         with:
@@ -97,7 +110,10 @@ jobs:
           BOOK_NAME: ${{ inputs.name }}
           BOOK_LANG: ${{ inputs.language }}
           BOOK_CODE: ${{ inputs.code }}
-        run: python pdf_import.py add --name "$BOOK_NAME" --url "$BOOK_URL" --language "$BOOK_LANG" --code "$BOOK_CODE"
+          BOOK_MODE: ${{ inputs.mode }}
+          BOOK_AUTHOR: ${{ inputs.author }}
+          BOOK_FIRST_STHANA: ${{ inputs.first_sthana }}
+        run: python pdf_import.py add --name "$BOOK_NAME" --url "$BOOK_URL" --language "$BOOK_LANG" --code "$BOOK_CODE" --mode "$BOOK_MODE" --author "$BOOK_AUTHOR" --first-sthana "$BOOK_FIRST_STHANA"
 
       - name: Status before
         run: python pdf_import.py status
@@ -108,6 +124,7 @@ jobs:
           AUTO_PUSH: ${{ inputs.auto_push }}
           PDF_MAX_PAGES_PER_RUN: ${{ inputs.max_pages }}
           ONLY_BOOKS: ${{ inputs.books }}
+          COMMENTARY_COMMIT: ${{ inputs.attach && '1' || '' }}
         run: python pdf_import.py auto --books "$ONLY_BOOKS"
 
       - uses: actions/cache/save@v4

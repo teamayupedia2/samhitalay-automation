@@ -80,7 +80,12 @@ def load_book(name: str):
 
 DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 CHAPTER_WORDS = {"प्रथम": 1, "द्वितीय": 2, "तृतीय": 3, "चतुर्थ": 4, "पञ्चम": 5, "पंचम": 5, "षष्ठ": 6,
-                 "सप्तम": 7, "अष्टम": 8, "नवम": 9, "दशम": 10, "एकादश": 11, "द्वादश": 12}
+                 "सप्तम": 7, "अष्टम": 8, "नवम": 9, "दशम": 10, "एकादश": 11, "द्वादश": 12,
+                 "त्रयोदश": 13, "चतुर्दश": 14, "पञ्चदश": 15, "पंचदश": 15, "षोडश": 16, "सप्तदश": 17, "अष्टादश": 18,
+                 "एकोनविंश": 19, "नवदश": 19, "विंश": 20, "एकविंश": 21, "द्वाविंश": 22, "त्रयोविंश": 23, "चतुर्विंश": 24,
+                 "पञ्चविंश": 25, "पंचविंश": 25, "षड्विंश": 26, "सप्तविंश": 27, "अष्टाविंश": 28, "एकोनत्रिंश": 29, "त्रिंश": 30,
+                 "एकत्रिंश": 31, "द्वात्रिंश": 32, "त्रयस्त्रिंश": 33, "चतुस्त्रिंश": 34, "पञ्चत्रिंश": 35, "पंचत्रिंश": 35,
+                 "षट्त्रिंश": 36, "सप्तत्रिंश": 37, "अष्टत्रिंश": 38, "एकोनचत्वारिंश": 39, "चत्वारिंश": 40}
 
 # --------------------------------------------------------------------------------------------
 # 1. split
@@ -635,7 +640,7 @@ def _normalise_block(b: dict) -> dict:
 def _chapter_number(text: str, given) -> int | None:
     if given:
         return int(given)
-    for w, n in CHAPTER_WORDS.items():
+    for w, n in sorted(CHAPTER_WORDS.items(), key=lambda kv: -len(kv[0])):      # longest word first: एकादश before दश, एकविंश before विंश
         if w in text:
             return n
     return None
@@ -783,6 +788,7 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             print(f"assemble: none of the {titles} chapter titles has a number; numbering them 1..{titles} in reading order", flush=True)
     auto_n = 0
     nocomm = no_commentary()
+    follows = bool(BOOK.get("tikaFollowsVerse")) or BOOK.get("mode") == "commentary"
 
     def next_free(n: int) -> int:
         while any(c["chapter"] == n and c["verses"] for c in chapters):
@@ -889,6 +895,15 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                                          "heading": heading, "pages": mula_pages, "boxes": mula_boxes,
                                          "flags": [] if num is not None else ["prose"]})
                     mula_buf, mula_pages, mula_boxes, heading = "", [], [], None
+            elif kind == "tika" and num is None and follows:
+                # a commentary printed right after its verse WITHOUT repeating the verse number (commentary mode)
+                if mula_buf.strip():                       # an unnumbered passage (prose) is complete: this commentary explains it
+                    tika_buf = _join(tika_buf, text); flush_unnumbered("its commentary")
+                elif ch["verses"]:
+                    last = ch["verses"][-1]
+                    last["tika"] = _join(last["tika"], text) if last["tika"] else text.strip()
+                else:
+                    issues.append(f"p{pno}: commentary before any verse of adhyaya {ch['chapter']}: {text[:60]}")
             elif kind == "tika":
                 tika_buf = _join(tika_buf, text)
                 if num is not None:
@@ -1269,10 +1284,17 @@ def _generated_dir() -> Path:
     return d
 
 
-def add_book(name: str, url: str, language: str = "Hindi", code: str = "") -> str:
+def add_book(name: str, url: str, language: str = "Hindi", code: str = "", mode: str = "", author: str = "", first_sthana: str = "") -> str:
     slug = slugify(name)
     f = _generated_dir() / f"{slug}.json"
     book = make_book(name, url, language, code)
+    if mode == "commentary":
+        if not code.strip():
+            sys.exit("commentary mode needs --code: the code of the book that already exists in Sanity (e.g. AH)")
+        book.update(mode="commentary", samhita=name, samhitaCode=code.strip(), translationAuthor=author.strip() or name,
+                    translationLanguage=language or "Sanskrit")
+        if str(first_sthana).strip().isdigit():
+            book["firstSthana"] = int(first_sthana)
     f.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
     where = f"Studio code {book['samhitaCode']}" + ("" if book["inCatalog"] else " (NOT in structure.ts: it will show under 'Unlisted books')")
     print(f"added book '{name}' ({slug}) <- {url}; {where}")
@@ -1375,6 +1397,228 @@ def report_job(name: str, status: str, **fields):
                   {"patch": {"id": doc_id, "set": sets}}])
     except Exception as e:                                   # tracking must never break the import
         print(f"[{name}] import tracker not updated ({str(e)[:100]})")
+
+
+# --------------------------------------------------------------------------------------------
+# Commentary mode: a PDF that holds the ORIGINAL verses plus another author's commentary (e.g. Hridayabodhika on Ashtanga
+# Hridaya) is attached to the chapters that ALREADY exist in Sanity. Nothing of the existing verses is rewritten: only one
+# new `translation` entry (author = the commentary's name) is added per matching verse, or that same entry is refreshed
+# on a re-run. A verse is matched by sthana + chapter + verse number AND by comparing the printed verse with the stored
+# one, so an edition with different numbering is reported, never attached to the wrong verse.
+# --------------------------------------------------------------------------------------------
+
+DEFAULT_STHANA_WORDS = {1: ["सूत्रस्थान"], 2: ["शारीरस्थान", "शारीरस्थ"], 3: ["निदानस्थान"], 4: ["चिकित्सास्थान", "चिकित्स्यस्थान"],
+                        5: ["कल्पसिद्धि", "कल्पस्थान"], 6: ["उत्तरस्थान", "उत्तरतन्त्र"]}
+
+
+def _sthana_words() -> dict:
+    custom = BOOK.get("sthanaWords")
+    return {int(k): list(v) for k, v in custom.items()} if custom else DEFAULT_STHANA_WORDS
+
+
+def split_by_sthana(pages_dir: Path, work: Path) -> list[dict]:
+    """Cut the OCR pages into one part per sthana (chapter numbers restart at 1 in every sthana).
+    A new part starts at a chapter title numbered 1 that follows a chapter with verses; a table of contents has no verses
+    between its titles, so it never starts a part. Force the cut pages with "sthanaStartPages": {"2": 111, ...} in the book file."""
+    import shutil
+    pages = sorted(pages_dir.glob("p*.json"), key=lambda q: int(q.stem[1:]))
+    data = [json.loads(q.read_text(encoding="utf-8")) for q in pages]
+    forced = {int(pg): int(st) for st, pg in (BOOK.get("sthanaStartPages") or {}).items()}
+    cuts: list[tuple[int, int]] = []                     # (index in data, block index) where a new part starts
+    prev_n, seen_verse = None, False
+    for pi, pg in enumerate(data):
+        pno = pg.get("_page", int(pages[pi].stem[1:]))
+        if pno in forced:
+            cuts.append((pi, 0)); prev_n, seen_verse = None, False
+        for bi, raw in enumerate(pg.get("blocks", [])):
+            b = _normalise_block(raw)
+            if b["kind"] in ("mula", "tika") and b["text"].strip():
+                seen_verse = True
+            elif b["kind"] == "chapter_title":
+                n = _chapter_number(b["text"], b.get("number"))
+                if n is None:
+                    continue
+                if not forced and n == 1 and prev_n is not None and prev_n >= 2 and seen_verse:
+                    cuts.append((pi, bi))
+                prev_n, seen_verse = n, False
+    shutil.rmtree(work, ignore_errors=True)
+    bounds = [(0, 0)] + [c for c in cuts if c != (0, 0)] + [(len(data), 0)]
+    parts = []
+    for k in range(len(bounds) - 1):
+        (p0, b0), (p1, b1) = bounds[k], bounds[k + 1]
+        d = work / f"part{k + 1}"; d.mkdir(parents=True, exist_ok=True)
+        text, nchap = "", 0
+        for pi in range(p0, min(p1 + 1, len(data))):
+            blocks = data[pi].get("blocks", [])
+            lo = b0 if pi == p0 else 0
+            hi = b1 if pi == p1 else len(blocks)
+            if pi == p1 and b1 == 0:
+                continue                                  # the next part starts at the top of this page
+            sel = [x for j, x in enumerate(blocks) if lo <= j < hi or (x.get("kind") == "footnote" and (pi == p0 or pi == p1))]
+            if not sel:
+                continue
+            pg = dict(data[pi]); pg["blocks"] = sel
+            pno = pg.get("_page", int(pages[pi].stem[1:]))
+            (d / f"p{pno}.json").write_text(json.dumps(pg, ensure_ascii=False), encoding="utf-8")
+            for x in sel:
+                if x.get("kind") in ("colophon", "chapter_title", "section_heading"):
+                    text += " " + (x.get("text") or "")
+                    nchap += x.get("kind") == "chapter_title"
+        if nchap or any(d.iterdir()):
+            parts.append({"dir": d, "text": text, "firstPage": min((int(q.stem[1:]) for q in d.glob("p*.json")), default=0)})
+    # which sthana is each part? the word printed in its titles / colophons; else the next one after the previous part
+    words, order = _sthana_words(), [int(x) for x in (BOOK.get("sthanaOrder") or sorted(_sthana_words()))]
+    prev = None
+    for part in parts:
+        score = {st: sum(part["text"].count(w) for w in ws) for st, ws in words.items()}
+        best = max(score, key=score.get) if score and max(score.values()) else None
+        if best is None or best in [x.get("sthana") for x in parts if x is not part and x.get("sthana")]:
+            first = int(BOOK.get("firstSthana") or order[0])
+            best = first if prev is None else (order[order.index(prev) + 1] if prev in order and order.index(prev) + 1 < len(order) else None)
+            part["how"] = "by order"
+        else:
+            part["how"] = "from the printed titles"
+        part["sthana"] = best; prev = best
+    return [x for x in parts if x.get("sthana")]
+
+
+def _dev(s: str) -> str:
+    """Only the Devanagari letters / matras: spaces, danda, verse numbers, footnote marks and OCR noise are ignored."""
+    return re.sub(r"[^\u0900-\u0963\u0970-\u097F]", "", s or "")
+
+
+def _sim(a: str, b: str) -> float:
+    import difflib
+    a, b = _dev(a), _dev(b)
+    if min(len(a), len(b)) < 8:
+        return 0.0
+    sm = difflib.SequenceMatcher(None, a, b, autojunk=False)
+    return sum(m.size for m in sm.get_matching_blocks()) / min(len(a), len(b))
+
+
+def commentary_key(code: str, author: str, shloka_id: str) -> str:
+    return "cm" + hashlib.sha1(f"{code}|{author}|{shloka_id}".encode("utf-8")).hexdigest()[:12]
+
+
+def plan_attach(doc: dict, ch: dict, code: str, author: str, lang: str) -> dict:
+    """Which verses of Sanity chapter `doc` get which commentary text. Pure function: no writes."""
+    lo_num, lo_free = float(BOOK.get("matchMin", 0.55)), max(0.85, float(BOOK.get("matchMin", 0.55)))
+    verses = doc.get("verses") or []
+    chosen: dict[str, str] = {}                          # verse _key -> commentary text
+    skipped: list[str] = []; no_comm = 0
+    for v in ch["verses"]:
+        label = f"{ch['chapter']}.{v['number'] if v['number'] is not None else '(unnumbered)'}"
+        if not (v.get("tika") or "").strip():
+            no_comm += 1; continue
+        cands = [(x, _sim(v["mula"], x.get("mula") or "")) for x in verses]
+        pick = None
+        if v["number"] is not None:
+            same = [(x, sc) for x, sc in cands if x.get("verseNumber") == v["number"]]
+            if len(same) == 1 and same[0][1] >= lo_num:
+                pick = same[0][0]
+        if pick is None:
+            ranked = sorted(cands, key=lambda t: -t[1])
+            if ranked and ranked[0][1] >= lo_free and (len(ranked) == 1 or ranked[0][1] - ranked[1][1] >= 0.1):
+                pick = ranked[0][0]
+        if pick is None:
+            best = max((sc for _, sc in cands), default=0)
+            skipped.append(f"{label}: the printed verse does not match the stored one (best match {best:.0%})")
+            continue
+        chosen[pick["_key"]] = (chosen[pick["_key"]] + "\n\n" + v["tika"]) if pick["_key"] in chosen else v["tika"]
+    ops, same_already = [], 0
+    byk = {x["_key"]: x for x in verses}
+    for vk, text in chosen.items():
+        x = byk[vk]; key = commentary_key(code, author, x.get("shlokaId") or vk)
+        have = next((t for t in (x.get("translations") or []) if t.get("_key") == key), None)
+        if have and have.get("text") == text:
+            same_already += 1; continue
+        ops.append({"verseKey": vk, "key": key, "text": text, "exists": bool(have), "hasList": bool(x.get("translations"))})
+    return {"ops": ops, "matched": len(chosen), "already": same_already, "skipped": skipped, "noCommentary": no_comm}
+
+
+def _mutations(doc_id: str, rev: str | None, ops: list[dict], author: str, lang: str) -> list[dict]:
+    muts = []
+    for i, o in enumerate(ops):
+        base = f'verses[_key=="{o["verseKey"]}"].translations'
+        patch: dict = {"id": doc_id}
+        if i == 0 and rev:
+            patch["ifRevisionID"] = rev
+        if o["exists"]:
+            patch["set"] = {f'{base}[_key=="{o["key"]}"].text': o["text"]}
+        else:
+            patch["setIfMissing"] = {base: []}
+            patch["insert"] = {"after": f"{base}[-1]", "items": [
+                {"_key": o["key"], "_type": "translation", "language": lang, "author": author, "text": o["text"]}]}
+        muts.append({"patch": patch})
+    return muts
+
+
+def commentary_step(name: str, pages_dir: Path, out: Path, done: int, total: int, row: dict) -> int:
+    commit = os.environ.get("COMMENTARY_COMMIT", "") == "1"
+    code = BOOK["samhitaCode"]; author = BOOK.get("translationAuthor") or "Commentary"; lang = BOOK.get("translationLanguage") or "Sanskrit"
+    try:
+        sn = Sanity()
+        parts = split_by_sthana(pages_dir, out / "segments")
+        if not parts:
+            report_job(name, "error", kind="commentary", message="No chapters were recognised in this PDF"); return 1
+        lines = [f"Commentary '{author}' ({lang}) on {code}: {'WRITING' if commit else 'dry run, nothing written'}"]
+        matched = already = nocomm = towrite = 0; skipped: list[str] = []; wrote_docs = 0; missing_ch: list[str] = []
+        for part in parts:
+            st = part["sthana"]
+            lines.append(f"-- part from pdf p{part['firstPage']}: sthana {st} ({part['how']})")
+            for ch in assemble(part["dir"], part["dir"] / "chapters", part["dir"] / "report.txt", quiet=True):
+                tag = f"sthana {st} chapter {ch['chapter']}"
+                rows_ = sn.query('*[_type=="chapter" && samhitaCode==$c && sthana==$s && chapter==$n && !(_id in path("drafts.**"))]._id',
+                                 {"c": code, "s": st, "n": ch["chapter"]}) or []
+                doc_id = rows_[0] if rows_ else f"chapter-{code}-{st}-{ch['chapter']}"
+                doc = sn.get(doc_id)
+                if not doc:
+                    missing_ch.append(tag); lines.append(f"{tag}: no such chapter in Sanity ({doc_id}); skipped"); continue
+                for target in (doc, sn.get("drafts." + doc_id)):          # an open draft must carry the commentary too
+                    if not target:
+                        continue
+                    pl = plan_attach(target, ch, code, author, lang)
+                    is_pub = target is doc
+                    if is_pub:
+                        matched += pl["matched"]; already += pl["already"]; nocomm += pl["noCommentary"]; towrite += len(pl["ops"])
+                        skipped += [f"sthana {st} ch {x}" for x in pl["skipped"]]
+                    lines.append(f"{tag}{'' if is_pub else ' (draft)'}: {pl['matched']} matched, {len(pl['ops'])} to write, {pl['already']} already there, "
+                                 f"{len(pl['skipped'])} skipped")
+                    lines += [f"    skipped {x}" for x in pl["skipped"]] if is_pub else []
+                    if commit and pl["ops"]:
+                        (out / "backups").mkdir(parents=True, exist_ok=True)
+                        (out / "backups" / f"{target['_id'].replace('.', '_')}.json").write_text(json.dumps(target, ensure_ascii=False), encoding="utf-8")
+                        sn.mutate(_mutations(target["_id"], target.get("_rev"), pl["ops"], author, lang)); wrote_docs += 1
+        (out / "commentary-report.txt").write_text("\n".join(lines), encoding="utf-8")
+        print("\n".join(lines[:60]))
+        row.update(matched=matched, skipped=len(skipped), pushed="attached" if commit else "dry run")
+        info = dict(kind="commentary", commentaryAuthor=author, commentaryTarget=code, matched=matched, skippedCount=len(skipped),
+                    alreadyAttached=already, unmatched=[x[:140] for x in skipped[:40]], missingChapters=missing_ch[:40],
+                    pagesRead=done, pagesTotal=total)
+        if not commit and towrite == 0 and already > 0:      # a scheduled (dry) run after the commentary was attached: nothing left to do
+            report_job(name, "attached", message=f"Commentary is attached to {already} verses; nothing new to add. Originals untouched.", **info)
+        elif commit:
+            report_job(name, "attached", message=f"Commentary attached to {matched} verses in {wrote_docs} chapter document(s); originals untouched.", **info)
+        else:
+            report_job(name, "ready", message=f"Dry run: {matched} verses can get this commentary, {len(skipped)} cannot be matched. Nothing was written yet.", **info)
+        return 0
+    except SystemExit as e:
+        report_job(name, "error", kind="commentary", message=str(e)[:200]); return 1
+    except Exception as e:
+        report_job(name, "error", kind="commentary", message=f"Commentary step failed: {str(e)[:180]}"); return 1
+
+
+def unmerge(code: str, author: str):
+    """Remove every commentary entry of `author` from the chapters of `code` (published and drafts). Verses stay as they are."""
+    sn = Sanity()
+    docs = sn.query('*[_type=="chapter" && samhitaCode==$c && count(verses[].translations[author==$a]) > 0]'
+                    '{_id, verses[]{_key, "ks": translations[author==$a]._key}}', {"c": code, "a": author}) or []
+    muts = [{"patch": {"id": d["_id"], "unset": [f'verses[_key=="{v["_key"]}"].translations[_key=="{k}"]'
+                                                for v in d["verses"] for k in (v.get("ks") or [])]}} for d in docs]
+    muts = [m for m in muts if m["patch"]["unset"]]
+    for i in range(0, len(muts), 20):
+        sn.mutate(muts[i:i + 20])
+    print(f"removed '{author}' from {len(muts)} chapter document(s) of {code}")
 
 
 # --------------------------------------------------------------------------------------------
@@ -1597,6 +1841,9 @@ def auto(args) -> int:
         if os.environ.get("PDF_RETRY", "on").lower() != "off":
             tried, kept = retry_flagged(pages_dir, out, pool, args.model, int(os.environ.get("PDF_RETRY_MAX_PAGES", "40")))
             row["retry"] = f"{tried} ({kept})"
+        if BOOK.get("mode") == "commentary":                 # attach to chapters that already exist; see commentary_step
+            problems += commentary_step(name, pages_dir, out, done, total, row)
+            continue
         chapters = assemble(pages_dir, chapters_dir, out / "report.txt")
         if not chapters:
             print(f"[{name}] no chapters could be built from the OCR text (no chapter headings recognised); see report.txt. Other books continue.")
@@ -1661,7 +1908,7 @@ def status():
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("step", choices=["split", "ocr", "assemble", "push", "all", "auto", "status", "add", "retry", "info", "export", "compare"])
+    ap.add_argument("step", choices=["split", "ocr", "assemble", "push", "all", "auto", "status", "add", "retry", "info", "export", "compare", "unmerge"])
     ap.add_argument("--book", help="name of books/<name>.json")
     ap.add_argument("--books", default="", help="auto: only these books, comma separated")
     ap.add_argument("--pdf", type=Path)
@@ -1669,6 +1916,9 @@ def main():
     ap.add_argument("--name", default="", help="add: book name, e.g. \"Rasendra Chintamani\"")
     ap.add_argument("--language", default="Hindi", help="add: language of the commentary")
     ap.add_argument("--code", default="", help="add / export: the Studio code of the book (e.g. RASENDRACINTAMANI)")
+    ap.add_argument("--mode", default="", help="add: 'commentary' = attach to the chapters of the book --code that already exist")
+    ap.add_argument("--first-sthana", default="", help="add (commentary): sthana this PDF starts in, 1-6, used only if its titles do not show it")
+    ap.add_argument("--author", default="", help="add / unmerge: name of the commentary (shown as its author)")
     ap.add_argument("--formats", default="json,md,epub", help="export: json, md, epub")
     ap.add_argument("--a", default="", help="compare: first edition, sanity:CODE or dir:PATH or a book name")
     ap.add_argument("--b", default="", help="compare: second edition")
@@ -1688,7 +1938,11 @@ def main():
     if a.step == "add":
         if not (a.url and a.name):
             sys.exit("add needs --url and --name")
-        add_book(a.name, a.url, a.language, a.code); return
+        add_book(a.name, a.url, a.language, a.code, a.mode, a.author, a.first_sthana); return
+    if a.step == "unmerge":
+        if not (a.code and a.author):
+            sys.exit("unmerge needs --code and --author")
+        unmerge(a.code, a.author); return
     if a.step == "export":
         import export_tools
         if not a.code:

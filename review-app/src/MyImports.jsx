@@ -10,9 +10,11 @@ const STATUS = {
   assembling: ['Building chapters', 'All pages are read; chapters are being built and checked.'],
   pushed: ['Done: chapters ready', 'Chapters are in Sanity. Review them in the "PDF review" tab.'],
   'needs-map': ['Needs your help', 'All pages were read but chapters could not be found automatically. Use PDF review > Map pages.'],
+  ready: ['Ready to attach', 'Dry run finished. Nothing is written to Sanity until you press "Attach to Sanity".'],
+  attached: ['Done: commentary attached', 'The commentary was added to the matching verses. Original verses are untouched.'],
   error: ['Problem', 'See the message below.'],
 }
-const COLOR = {queued: '#666', downloading: '#36c', reading: '#36c', waiting: '#b60', assembling: '#36c', pushed: '#1a7f37', 'needs-map': '#b60', error: '#c0392b'}
+const COLOR = {queued: '#666', downloading: '#36c', reading: '#36c', waiting: '#b60', assembling: '#36c', pushed: '#1a7f37', attached: '#1a7f37', ready: '#b60', 'needs-map': '#b60', error: '#c0392b'}
 
 const ago = (iso) => {
   if (!iso) return ''
@@ -32,13 +34,14 @@ function Bar({done, total}) {
   )
 }
 
-function Job({j, onContinue, busy}) {
+function Job({j, onContinue, busy, onAttach}) {
   const [label, hint] = STATUS[j.status] || [j.status || 'Unknown', '']
   const total = j.pagesTotal || 0, done = j.pagesRead || 0
   const complete = total > 0 && done >= total
   const pct = total ? Math.round((done / total) * 100) : null
   const stuck = ['queued', 'downloading'].includes(j.status) && Date.now() - new Date(j.updatedAt || j.requestedAt) > 15 * 60000
   const canContinue = ['waiting', 'reading', 'error', 'needs-map', 'queued'].includes(j.status)
+  const cmt = j.kind === 'commentary'
   return (
     <div className="card">
       <div style={{display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap'}}>
@@ -46,7 +49,7 @@ function Job({j, onContinue, busy}) {
         <span style={{color: COLOR[j.status] || '#666', fontWeight: 600}} title={hint}>{label}</span>
       </div>
       <small className="muted">
-        {j.language || ''}{j.code ? ` · code ${j.code}` : ''}{j.inCatalog === false ? ' · not in your Studio list' : ''}
+        {j.language || ''}{j.code ? ` · code ${j.code}` : ''}{cmt ? ` · commentary on ${j.commentaryTarget || j.code}` : j.inCatalog === false ? ' · not in your Studio list' : ''}
         {j.requestedBy ? ` · requested by ${j.requestedBy}` : ''}{j.requestedAt ? ` · ${ago(j.requestedAt)}` : ''}
       </small>
 
@@ -56,7 +59,25 @@ function Job({j, onContinue, busy}) {
         {j.updatedAt ? <span className="muted"> · updated {ago(j.updatedAt)}</span> : null}
       </small>
 
-      {(j.chapters != null || j.chLive > 0 || j.chDraft > 0) && (
+      {cmt && j.matched != null && (
+        <div style={{margin: '6px 0 0'}}>
+          <small>
+            <b>{j.matched}</b> verses matched{j.alreadyAttached ? ` (${j.alreadyAttached} already had it)` : ''} · <b>{j.skippedCount || 0}</b> could not be matched
+            {j.commentaryAuthor ? ` · shown as “${j.commentaryAuthor}”` : ''}
+          </small>
+          {(j.unmatched?.length > 0 || j.missingChapters?.length > 0) && (
+            <details><summary><small>Why some verses were skipped</small></summary>
+              <small className="muted">
+                {j.missingChapters?.map((x) => <div key={x}>{x}: no such chapter in Sanity</div>)}
+                {j.unmatched?.map((x) => <div key={x}>{x}</div>)}
+                {j.skippedCount > j.unmatched?.length ? <div>… and more (see the run log)</div> : null}
+              </small>
+            </details>
+          )}
+        </div>
+      )}
+
+      {!cmt && (j.chapters != null || j.chLive > 0 || j.chDraft > 0) && (
         <p style={{margin: '6px 0 0'}}>
           <small>
             Chapters built: <b>{j.chapters ?? j.chLive}</b>{j.verses != null ? ` · ${j.verses} verses` : ''}
@@ -72,6 +93,7 @@ function Job({j, onContinue, busy}) {
       <p style={{margin: '8px 0 0', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center'}}>
         {j.sourceUrl && <a href={j.sourceUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">📄 Open the PDF</button></a>}
         {j.lastRunUrl && <a href={j.lastRunUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">Run log</button></a>}
+        {cmt && j.status === 'ready' && j.matched > 0 && <button type="button" disabled={busy === j.slug} onClick={() => onAttach(j.slug)}>{busy === j.slug ? 'Starting…' : 'Attach to Sanity'}</button>}
         {canContinue && <button type="button" className="alt" disabled={busy === j.slug} onClick={() => onContinue(j.slug)}>{busy === j.slug ? 'Starting…' : 'Run again / continue'}</button>}
         {j.sourceKind === 'upload' && <small className="muted">uploaded file</small>}
       </p>
@@ -92,9 +114,10 @@ export default function MyImports({api, post}) {
     return () => clearInterval(t)
   }, [])
 
-  const cont = async (slug) => {
+  const cont = async (slug, attach = false) => {
+    if (attach && !window.confirm('Add this commentary to the matching verses in Sanity now? Existing verses and commentaries are not changed; it can be removed again.')) return
     setBusy(slug); setNote('')
-    try { await post('/api/import/continue', {slug}); setNote('Started. Progress appears here in a few minutes.'); setTimeout(load, 4000) } catch (e) { setNote(e.message) }
+    try { await post('/api/import/continue', {slug, attach}); setNote('Started. Progress appears here in a few minutes.'); setTimeout(load, 4000) } catch (e) { setNote(e.message) }
     setBusy('')
   }
 
@@ -110,7 +133,7 @@ export default function MyImports({api, post}) {
         {jobs && !total && !err && <p className="muted">Nothing yet. Add a link or PDF in the "Add book" tab. Books started before this tab existed appear here after their next importer run.</p>}
         {!jobs && !err && <p className="muted">Loading…</p>}
       </div>
-      {jobs?.map((j) => <Job key={j._id} j={j} onContinue={cont} busy={busy} />)}
+      {jobs?.map((j) => <Job key={j._id} j={j} onContinue={cont} onAttach={(slug) => cont(slug, true)} busy={busy} />)}
     </main>
   )
 }

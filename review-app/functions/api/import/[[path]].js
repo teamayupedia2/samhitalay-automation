@@ -5,7 +5,8 @@
 //   POST /api/import      JSON {url, name, language, code}      -> the workflow is started with that link
 //   GET  /api/import/runs                                       -> the last runs of the workflow (status + link to the log)
 //   GET  /api/import/jobs                                       -> every requested book: status, pages read, chapters, link to open the PDF
-//   POST /api/import/continue  JSON {slug}                      -> run the importer again for that book now
+//   POST /api/import/continue  JSON {slug, attach?}             -> run the importer again for that book now (attach: true = write a commentary to Sanity)
+//   (commentary: add mode=commentary, author=.., firstSthana=.. and code = the existing book's code to /api/import)
 //   (each request is also written to Sanity as a `pdfImportJob-<slug>` document; the importer updates it as it reads pages)
 //
 // Variables (Cloudflare Pages > Settings > Variables and secrets), in addition to SANITY_PROJECT_ID / SANITY_TOKEN:
@@ -50,18 +51,20 @@ async function sanityQuery(env, query) {
 }
 
 // the request is recorded first, so it shows in "My imports" even before the GitHub run has started
-async function recordRequest(env, {name, language, code, url, kind, by}) {
+async function recordRequest(env, {name, language, code, url, kind, by, mode, author}) {
   const id = `pdfImportJob-${slugify(name)}`, now = new Date().toISOString()
   await sanityMutate(env, [
     {createIfNotExists: {_id: id, _type: 'pdfImportJob', name, slug: slugify(name), requestedAt: now}},
     {patch: {id, set: {status: 'queued', message: 'Waiting for the importer to start', book: name, language, sourceUrl: url, sourceKind: kind,
-      requestedBy: by || '', requestedAt: now, updatedAt: now, ...(code ? {code} : {})}}},
+      requestedBy: by || '', requestedAt: now, updatedAt: now, ...(code ? {code} : {}),
+      ...(mode === 'commentary' ? {kind: 'commentary', commentaryAuthor: author, commentaryTarget: code} : {})}}},
   ])
 }
 
 const JOBS_Q = `*[_type == "pdfImportJob"] | order(requestedAt desc)[0...100]{
   _id, name, slug, book, code, language, sourceUrl, sourceKind, status, message, pagesRead, pagesTotal, chapters, verses, flaggedVerses,
   pushedMode, requestedAt, requestedBy, updatedAt, lastRunUrl, inCatalog,
+  kind, commentaryAuthor, commentaryTarget, matched, skippedCount, alreadyAttached, unmatched, missingChapters,
   "chLive": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && defined(pdfImport) && !(_id in path("drafts.**"))]),
   "chDraft": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && _id in path("drafts.**")]),
   "chUnreviewed": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && pdfImport.reviewStatus == "unreviewed" && !(_id in path("drafts.**"))]),
@@ -100,10 +103,11 @@ export async function onRequest({request, env, data}) {
   if (request.method === 'POST' && path === '/api/import/continue') {
     const b = await request.json().catch(() => ({}))
     const slug = clean(b.slug, 120).toLowerCase().replace(/[^a-z0-9-]/g, '')
+    const attach = b.attach === true
     if (!slug) return json({error: 'Which book?'}, 400)
     try {
-      await dispatch(env, {books: slug})
-      await sanityMutate(env, [{patch: {id: `pdfImportJob-${slug}`, set: {status: 'queued', message: 'Started again by ' + (data.reviewer || 'a reviewer'), updatedAt: new Date().toISOString()}}}]).catch(() => {})
+      await dispatch(env, {books: slug, ...(attach ? {attach: 'true'} : {})})
+      await sanityMutate(env, [{patch: {id: `pdfImportJob-${slug}`, set: {status: 'queued', message: (attach ? 'Attaching the commentary, started by ' : 'Started again by ') + (data.reviewer || 'a reviewer'), updatedAt: new Date().toISOString()}}}]).catch(() => {})
       return json({ok: true})
     } catch (e) { return json({error: String(e.message || e)}, 500) }
   }
@@ -112,11 +116,13 @@ export async function onRequest({request, env, data}) {
 
   const ctype = (request.headers.get('content-type') || '').toLowerCase()
   try {
-    let bookUrl = '', name = '', language = '', code = ''
+    let bookUrl = '', name = '', language = '', code = '', mode = '', author = '', firstSthana = ''
     if (ctype.startsWith('application/pdf')) {
       name = clean(url.searchParams.get('name'), 120)
       language = clean(url.searchParams.get('language'), 40) || 'Hindi'
       code = clean(url.searchParams.get('code'), 40).toUpperCase().replace(/[^A-Z0-9_]/g, '')
+      mode = url.searchParams.get('mode') === 'commentary' ? 'commentary' : ''
+      author = clean(url.searchParams.get('author'), 120); firstSthana = clean(url.searchParams.get('firstSthana'), 2).replace(/[^1-6]/g, '')
       if (!name) return json({error: 'Give the book a name first.'}, 400)
       const maxMb = Number(env.MAX_PDF_MB || 95)
       const len = Number(request.headers.get('content-length') || 0)
@@ -133,12 +139,15 @@ export async function onRequest({request, env, data}) {
       const b = await request.json().catch(() => ({}))
       bookUrl = clean(b.url, 500); name = clean(b.name, 120); language = clean(b.language, 40) || 'Hindi'
       code = clean(b.code, 40).toUpperCase().replace(/[^A-Z0-9_]/g, '')
+      mode = b.mode === 'commentary' ? 'commentary' : ''
+      author = clean(b.author, 120); firstSthana = clean(String(b.firstSthana || ''), 2).replace(/[^1-6]/g, '')
       if (!/^https?:\/\//i.test(bookUrl)) return json({error: 'The link must start with http:// or https://'}, 400)
       if (!name) return json({error: 'Give the book a name first.'}, 400)
     }
+    if (mode === 'commentary' && !code) return json({error: 'Choose the book that already exists in Sanity (the one this commentary belongs to).'}, 400)
     const kind = ctype.startsWith('application/pdf') ? 'upload' : 'link'
-    await dispatch(env, {url: bookUrl, name, language, code})
-    await recordRequest(env, {name, language, code, url: bookUrl, kind, by: data.reviewer}).catch(() => {})   // tracking never blocks the import
+    await dispatch(env, {url: bookUrl, name, language, code, ...(mode ? {mode, author: author || name, first_sthana: firstSthana} : {})})
+    await recordRequest(env, {name, language, code, url: bookUrl, kind, by: data.reviewer, mode, author: author || name}).catch(() => {})   // tracking never blocks the import
     return json({ok: true, started: name, by: data.reviewer || '', source: bookUrl})
   } catch (e) {
     return json({error: String(e.message || e)}, 500)
