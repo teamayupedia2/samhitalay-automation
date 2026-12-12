@@ -1,6 +1,6 @@
-name: Samhita translations (teekas and extra languages)
+name: AyuPedia verse translations (extra languages)
 
-# Translates teekas (commentaries) and adds extra languages to verses. Settings: job/settings.env
+# Adds extra languages to verses. Teekas (padaccheda, anvaya, English / Hindi) have their own workflow: teeka.yml.
 # Drafts appear on the review site, "Translations" screen.
 
 on:
@@ -12,8 +12,8 @@ on:
       mode:
         description: "What to translate"
         type: choice
-        options: [both, teeka, verses]
-        default: both
+        options: [verses, teeka, both]
+        default: verses
 
 concurrency:
   group: samhita-ai            # shared with daily.yml so the two never compete for the same API quota
@@ -36,8 +36,8 @@ jobs:
           python-version: "3.12"
       - run: pip install requests
 
-      - name: Teekas
-        if: ${{ inputs.mode != 'verses' }}
+      - name: Teekas (optional, see teeka.yml)
+        if: ${{ inputs.mode == 'teeka' || inputs.mode == 'both' }}      # normally done by teeka.yml
         run: python job/translate_daily.py --mode teeka
 
       - name: Extra languages for verses

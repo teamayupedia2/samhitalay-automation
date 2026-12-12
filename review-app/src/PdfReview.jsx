@@ -192,7 +192,7 @@ function ReviewTab({me, api, post}) {
     if (action === 'reject' && !confirm('Mark this chapter as badly read? The importer will read its pages again and send it back to this list.')) return
     try {
       const r = await post(`/api/pdf/chapters/${encodeURIComponent(cur)}/${action}`)
-      const extra = action === 'approve' ? (r.daily === 'started' ? ' The daily AI job has been started.' : r.daily ? ` (AI job: ${r.daily})` : ' The daily AI job picks it up on its next run.') : ' It will be read again automatically.'
+      const extra = action === 'approve' ? (r.daily === 'started' ? ' The AyuPedia daily job has been started.' : r.daily ? ` (daily job: ${r.daily})` : ' The AyuPedia daily job picks it up on its next run.') : ' It will be read again automatically.'
       setMsg(`${action === 'approve' ? 'Approved ✔' : 'Sent back for a new read'} (recorded as ${me}).${extra}`)
       setCur(null); setData(null); loadList()
     } catch (e) { setMsg(e.message) }

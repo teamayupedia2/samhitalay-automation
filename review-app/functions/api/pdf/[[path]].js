@@ -3,7 +3,7 @@
 // Uses the variables the app already has: SANITY_PROJECT_ID, SANITY_TOKEN (+ optional SANITY_DATASET, PDF_SAMPLE_SIZE).
 // Optional, all silent when not set:
 //   GITHUB_DISPATCH_TOKEN + GITHUB_REPO (owner/name) [+ GITHUB_WORKFLOW=daily.yml, GITHUB_REF=main]
-//       -> approving a chapter starts the daily AI job right away
+//       -> approving a chapter starts the daily job right away
 //   TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID, or N8N_WEBHOOK_URL (+ N8N_WEBHOOK_HEADER / N8N_WEBHOOK_SECRET) -> a message
 import {json} from '../../../lib/session.js'
 import {bookInfo, withBook} from '../../../lib/catalog.js'
@@ -190,7 +190,7 @@ export async function onRequest({request, env, data}) {
       for (const u of d.units) set[`verses[_key=="${u._key}"].pdfMeta.reviewStatus`] = approve ? (u.meta?.editedBy ? 'edited' : 'approved') : 'rejected'
       await mutate([{patch: {id: d._id, ifRevisionID: d._rev, set}}])
       const label = `${d.samhita || ''} ${d.title || ''}`.trim()
-      const sent = await handoff(env, approve ? `✅ ${label} approved by ${data.reviewer}. The AI job can now enrich it.` : `🔁 ${label} rejected by ${data.reviewer}: it will be read again.`, approve)
+      const sent = await handoff(env, approve ? `✅ ${label} approved by ${data.reviewer}. The AyuPedia job can now enrich it.` : `🔁 ${label} rejected by ${data.reviewer}: it will be read again.`, approve)
       return json({ok: true, ...sent})
     }
 
@@ -248,7 +248,7 @@ export async function onRequest({request, env, data}) {
       return json({ok: true, changed: Object.keys(set).length - 3})
     }
     // ---- "Map pages": every page the importer read (picture + all text blocks), corrected by hand.
-    // The importer keeps the pages as `pdfPage` documents; a page saved here is used instead of the AI read in the next run.
+    // The importer keeps the pages as `pdfPage` documents; a page saved here is used instead of the automatic read in the next run.
     if (path.startsWith('/api/pdf/map/')) {
       const KINDS = ['chapter_title', 'section_heading', 'mula', 'tika', 'colophon', 'footnote', 'reference', 'other']
       const pid = (code, n) => `pdfpage-${code}-${String(n).padStart(4, '0')}`

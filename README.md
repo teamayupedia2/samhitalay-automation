@@ -74,18 +74,22 @@ When you add or reorder books in `structure.ts`, regenerate it:
 `node tools/make_granth_catalog.mjs path/to/structure.ts` (run from the Studio folder, which has the `typescript` package), then commit.
 The job prints a `book order for this run` line at the start of every run.
 
-## No AI / model names in Sanity
-The job writes only neutral values: `source: auto-draft`, translations without an author (or `TRANSLATION_AUTHOR` from
-settings.env) plus a hidden `auto: true` flag, no `modelVersion`. Approving sets `auto-approved` / `auto-edited`.
-Add the small schema additions from `chapter.ts` (marked `NEW`) to your Studio before running the job.
-To clean data written by earlier runs: Actions > "Clean AI/model names from Sanity" > Run workflow (apply = false first).
-The hidden chapter field is still called `aiBatch` (renaming it needs a data migration).
+## Public name: AyuPedia (no AI / model names anywhere visible)
+Machine-written translations are credited to **AyuPedia** (`TRANSLATION_AUTHOR=AyuPedia` in `settings.env`) with a hidden `auto: true`
+flag. Everything else the jobs write is neutral: `source: auto-draft`, no `modelVersion`, no provider. Approving sets `auto-approved` /
+`auto-edited`. The review site says "AyuPedia review"; it never shows a tool or model name.
+To fix data written by **earlier runs**: Actions > "Apply AyuPedia credit and remove tool names from Sanity" > Run workflow
+(apply = false first, then true). It covers verses, groups and teekas: source values, model names, `AI (...)` authors, machine
+translations without an author, `ai-uncertain` flags and `aiBatch.provider`.
+The hidden chapter field is still called `aiBatch` (renaming it needs a data migration + Studio change). Do not select it on the public site.
+Tool names still appear in **GitHub Actions logs and in this repo's files**: use a private repo if that matters (see the note in START-HERE).
 
 ## More API keys
 Add them to the `GEMINI_API_KEYS` GitHub secret, comma-separated, then run the workflow. Keys only add quota if each one
 was created in a **different Google project** (limits are per project). Check the per-key table at the end of a run.
 
-## Translations: teekas and extra languages
+## Translations: extra languages (verses)
+Teekas now have their own workflow (padaccheda, anvaya, English / Hindi): see `docs/TEEKA-WORKFLOW.md`.
 `.github/workflows/translate.yml` (twice a day, or "Run workflow") runs `job/translate_daily.py`:
 - **teekas**: every teeka (commentary) of every verse/group gets a translation in each language of `TEEKA_LANGS`
   (empty = same as `TRANSLATION_LANGS`) in settings.env. Long teekas are cut at sentence ends and joined again.

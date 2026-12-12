@@ -1,0 +1,95 @@
+{
+ "time": "20261213-001235",
+ "files": [
+  {
+   "path": "review-app/index.html",
+   "existed": true,
+   "after": "72fbcb3e600e7a613168512fa8f3b1cb4789587b96df60b94e3e84d00b453b30"
+  },
+  {
+   "path": "review-app/src/App.jsx",
+   "existed": true,
+   "after": "f5755202a82a26d06b71c475d398d19fdc397b10daf9ad9a4ae28627d2faaa0f"
+  },
+  {
+   "path": "review-app/src/PdfReview.jsx",
+   "existed": true,
+   "after": "404834cefef71414fc9676eefa28f856241cd53d82a2e91bc96a950a146a5ffc"
+  },
+  {
+   "path": "review-app/src/PdfMap.jsx",
+   "existed": true,
+   "after": "bee2a9505456419a449da9238eaec02400702f2652925025161fbbe7d49b8868"
+  },
+  {
+   "path": "review-app/src/MyImports.jsx",
+   "existed": true,
+   "after": "394434cf178d9bc5ef04f08bb365ad6360f8815caaddea22820d001822aaf12f"
+  },
+  {
+   "path": "review-app/functions/api/pdf/[[path]].js",
+   "existed": true,
+   "after": "55e28dad0b7aef88df129c34098321a57963d79c30e63fd3ed5eb29bae29d217"
+  },
+  {
+   "path": "review-app/lib/similarity.js",
+   "existed": true,
+   "after": "ab3f1bf8e22274a5f3f3f98f2b8a59afe6174c6c84733d7fee052c550d08450b"
+  },
+  {
+   "path": "job/clean_metadata.py",
+   "existed": true,
+   "after": "5ad5a4ce2f61fc5f142625876e2435cc186a9a0931cf7ad9edc7cc9e073e8a37"
+  },
+  {
+   "path": ".github/workflows/clean-metadata.yml",
+   "existed": true,
+   "after": "79d88f0370002a45737847ca545f62035907afde401f7af6aa7923da92e767a8"
+  },
+  {
+   "path": "job/settings.env",
+   "existed": true,
+   "after": "32c887538c8136b770db9dd46e50c3d25edbdb550974baa40927094d1bf1c7c1"
+  },
+  {
+   "path": ".github/workflows/translate.yml",
+   "existed": true,
+   "after": "6afda84bc86c704f2299725db4863ed26648a39df31bab2255cca84e29c63a93"
+  },
+  {
+   "path": "job/settings.env",
+   "existed": true,
+   "after": "a0d83c3fd9efcb211fe888c6697c32f002c0bc78af827c259db131438fe09c55"
+  },
+  {
+   "path": "job/teeka_daily.py",
+   "existed": false,
+   "after": "5cbb5d7edd562eb7d6126b482e69c1f588b0f062f5837abd56febca3a75bbfee"
+  },
+  {
+   "path": ".github/workflows/teeka.yml",
+   "existed": false,
+   "after": "2a301141a79e493711fdade33a8efe490ca622b500651a596dee29c0ad8240f8"
+  },
+  {
+   "path": "tests/test_teeka.py",
+   "existed": false,
+   "after": "f25878d86aaf2656ba2b320e4b2ee250b2c5d4f224d7bc99699c54b7c96c4ce1"
+  },
+  {
+   "path": "docs/TEEKA-WORKFLOW.md",
+   "existed": false,
+   "after": "3b76a6a846d008ad73c0089d0315d97e297b36bafa3a793c8770a73867dbbb9a"
+  },
+  {
+   "path": "README.md",
+   "existed": true,
+   "after": "1d9934e942c9c6a0c971df0441d83b624412a41d1d35b53a0bedca82047c6881"
+  },
+  {
+   "path": "START-HERE.md",
+   "existed": true,
+   "after": "60c913b50f297313e5f65a38c919eae6de18f7cec4794cfed1abb7bc39f48e3d"
+  }
+ ]
+}

@@ -1,7 +1,7 @@
 import {useEffect, useMemo, useState} from 'react'
 
 // "Map pages" screen: every page the importer has read (picture + all text blocks). When the automatic reading found no
-// chapters, verses or commentary, or got them wrong, mark each block by hand. Pages saved here are used instead of the AI
+// chapters, verses or commentary, or got them wrong, mark each block by hand. Pages saved here are used instead of the automatic read
 // read in the next import run; nothing is read again and nothing that was scraped is lost.
 const KINDS = [
   ['chapter_title', 'Chapter title (new adhyaya / prakarana)', '#7a3b10'],
@@ -161,7 +161,7 @@ function BookMap({book, api, post, back}) {
             <p style={{position: 'sticky', bottom: 0, background: '#f5f1ec', padding: '8px 0'}}>
               <button disabled={busy || !dirty} onClick={() => save(false)}>Save page</button>{' '}
               <button disabled={busy} onClick={() => save(true)}>Save and next ›</button>{' '}
-              <button className="alt" disabled={busy} onClick={() => { setBlocks(pg.orig || []); setDirty(true) }} title="Put back what the AI read on this page (then press Save)">Restore AI read</button>
+              <button className="alt" disabled={busy} onClick={() => { setBlocks(pg.orig || []); setDirty(true) }} title="Put back what the importer read on this page (then press Save)">Restore automatic read</button>
               {msg && <span className={msg.ok ? 'tag-ok' : 'tag-no'}> {msg.text}</span>}
             </p>
           )}
@@ -188,7 +188,7 @@ export default function PdfMap({api, post}) {
     <div style={{gridColumn: '1 / -1'}}>
       <div className="card">
         <b>Map pages</b> <button className="alt" onClick={load}>Refresh</button>
-        <p className="muted">When a book has no chapters, or the verses and commentary were not found correctly, mark them here page by page. Everything the importer read is kept; your marks are used in the next run and the AI never re-reads those pages.</p>
+        <p className="muted">When a book has no chapters, or the verses and commentary were not found correctly, mark them here page by page. Everything the importer read is kept; your marks are used in the next run and the importer never re-reads those pages.</p>
         {err && <p className="tag-no">{err}</p>}
         {info && <p className="tag-ok">{info}</p>}
         {books && !books.length && <p className="muted">No books yet.</p>}

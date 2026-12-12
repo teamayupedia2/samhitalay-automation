@@ -1,4 +1,4 @@
-name: Clean AI/model names from Sanity (one-time)
+name: Apply AyuPedia credit and remove tool names from Sanity (one-time)
 
 # Manual only. Run once with apply = false to see what would change, then again with apply = true.
 on:
@@ -8,6 +8,10 @@ on:
         description: "Really write the changes? (false = dry run, only shows what would change)"
         type: boolean
         default: false
+      legacy:
+        description: "Also rename the older values ai-approved / ai-edited to auto-approved / auto-edited"
+        type: boolean
+        default: true
 
 jobs:
   clean:
@@ -23,4 +27,4 @@ jobs:
           python-version: "3.12"
       - run: pip install requests
       - name: Clean
-        run: python job/clean_metadata.py ${{ inputs.apply && '--apply' || '' }}
+        run: python job/clean_metadata.py ${{ inputs.apply && '--apply' || '' }} ${{ inputs.legacy && '--include-legacy' || '' }}

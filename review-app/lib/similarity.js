@@ -1,4 +1,4 @@
-// Heuristic "does the AI output still match the verse?" scores, 0-100. They flag verses worth a look; they are not a verdict.
+// Heuristic "does the draft still match the verse?" scores, 0-100. They flag verses worth a look; they are not a verdict.
 const DEV = /[\u0900-\u0963]/g          // Devanagari letters, vowel signs, virama ... (not danda, not digits, not spaces/hyphens)
 const norm = (s) => (String(s || '').match(DEV) || []).join('')
 const words = (s) => String(s || '').split(/[^\u0900-\u0963]+/).filter(Boolean)

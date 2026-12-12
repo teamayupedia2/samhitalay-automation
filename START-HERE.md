@@ -23,6 +23,13 @@ Full guide in Hindi: `docs/GUIDE-HI.md`.
 6. **Test:** Actions > "PDF import" > Run workflow (`url`, `name`, `max_pages=5`, `auto_push=off`); then Actions > "Samhita daily AI job" > Run workflow.
    Put the Pages address into the GitHub variable `REVIEW_URL`.
 
+## Latest change: AyuPedia name + teeka workflow
+* The review site and everything the jobs store use **AyuPedia** / neutral wording; no AI, Gemini or model name is shown or stored.
+  (Provider names remain only in `settings.env`, the code and Actions logs, which are not part of the live site.)
+  Fix older data once with Actions > "Apply AyuPedia credit and remove tool names from Sanity" (dry run first).
+* New workflow **AyuPedia teekas**: padaccheda, anvaya and English / Hindi translation of teekas. Guide and Studio fields: `docs/TEEKA-WORKFLOW.md`.
+* If the repo is public, its files and Actions logs still mention the providers. A private repo hides that (Actions minutes are then limited).
+
 ## What changed in this merge
 * `pdf-import/` now holds the **newest** importer (re-read of flagged pages, syllable check, catalog matching, notifications, export/compare, bad-OCR re-read loop).
 * `review-app` has the **newest** "PDF review" page (page picture with a red box, OCR-vs-edit diff, Book info, Bad OCR button) **and** keeps the "Add book" tab.

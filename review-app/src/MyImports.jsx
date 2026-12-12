@@ -6,7 +6,7 @@ const STATUS = {
   queued: ['Queued', 'Waiting for the importer to start (usually under a minute).'],
   downloading: ['Downloading PDF', 'The importer is fetching the PDF from your link.'],
   reading: ['Reading pages', 'Pages are being read. Big books continue automatically every 6 hours.'],
-  waiting: ['Paused (quota / errors)', 'Some pages failed or the daily AI quota is used up. The next run continues by itself.'],
+  waiting: ['Paused (quota / errors)', 'Some pages failed or the daily quota is used up. The next run continues by itself.'],
   assembling: ['Building chapters', 'All pages are read; chapters are being built and checked.'],
   pushed: ['Done: chapters ready', 'Chapters are in Sanity. Review them in the "PDF review" tab.'],
   'needs-map': ['Needs your help', 'All pages were read but chapters could not be found automatically. Use PDF review > Map pages.'],

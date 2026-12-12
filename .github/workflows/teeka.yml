@@ -1,0 +1,56 @@
+name: AyuPedia teekas (padaccheda, anvaya, English / Hindi translation)
+
+# Separate from the verse job. Works on the teekas (commentaries) of every verse / group, in your Studio order.
+#   padaccheda -> anvaya -> translation, one step each, so a quota stop in one step never blocks the others.
+# Settings: job/settings.env (TEEKA_* block). Results are drafts for review in the Studio.
+
+on:
+  schedule:
+    - cron: "30 0 * * *"       # UTC (India = +5:30): 06:00 IST
+    - cron: "30 12 * * *"      #                      18:00 IST. Delete a line to run less often.
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "What to run"
+        type: choice
+        options: [all, padaccheda, anvaya, translate]
+        default: all
+      max_chapters:
+        description: "Stop after this many chapters per step (0 = as many as the quota allows; 1 is good for a first test)"
+        default: "0"
+
+concurrency:
+  group: samhita-ai            # shared with the other jobs so they never compete for the same quota
+  cancel-in-progress: false
+
+jobs:
+  teeka:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      DEEPSEEK_API_KEYS: ${{ secrets.DEEPSEEK_API_KEYS }}
+      OPENROUTER_API_KEYS: ${{ secrets.OPENROUTER_API_KEYS }}
+      TEEKA_MAX_CHAPTERS_PER_RUN: ${{ (inputs.max_chapters != '0' && inputs.max_chapters) || '' }}   # empty = value from job/settings.env
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Self-test (offline)
+        run: python tests/test_teeka.py
+
+      - name: Padaccheda of teekas
+        if: ${{ inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'padaccheda' }}
+        run: python job/teeka_daily.py --mode padaccheda
+
+      - name: Anvaya of teekas
+        if: ${{ !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'anvaya') }}
+        run: python job/teeka_daily.py --mode anvaya
+
+      - name: English / Hindi translation of teekas
+        if: ${{ !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'translate') }}
+        run: python job/teeka_daily.py --mode translate
