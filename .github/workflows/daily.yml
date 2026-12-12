@@ -29,6 +29,7 @@ jobs:
       SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
       GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
       DEEPSEEK_API_KEYS: ${{ secrets.DEEPSEEK_API_KEYS }}
+      OPENROUTER_API_KEYS: ${{ secrets.OPENROUTER_API_KEYS }}
       N8N_WEBHOOK_URL: ${{ secrets.N8N_WEBHOOK_URL }}
       N8N_WEBHOOK_SECRET: ${{ secrets.N8N_WEBHOOK_SECRET }}
       EVOLUTION_APIKEY: ${{ secrets.EVOLUTION_APIKEY }}

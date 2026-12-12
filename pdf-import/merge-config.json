@@ -1,0 +1,13 @@
+{
+  "_help": "Merge settings. master = the Studio code of the new Ashtanga Hridaya. Every source is a book imported separately (pdf-import/links.txt). role: translation -> verse translations, teeka -> verse teekas. sthanaMap is only needed when a source was imported WITHOUT sthana=.",
+  "master": "AHS",
+  "minAuto": 0.75,
+  "minWeak": 0.45,
+  "sources": [
+    {"code": "AHS_HINDI", "role": "translation", "language": "Hindi", "label": "Hindi Book Astanga Hrdayam", "author": "", "splitVaktavya": true},
+    {"code": "AHS_SARVANG", "role": "translation", "language": "Hindi", "label": "Sarvangasundari (Lal Chandra Vaidya)", "author": "Lal Chandra Vaidya", "splitVaktavya": true},
+    {"code": "AHS_GUJ1899", "role": "translation", "language": "Gujarati", "label": "Gujarati translation (1899)", "author": ""},
+    {"code": "AHS_TATTVA", "role": "teeka", "label": "Tattvabodha", "author": "Shivadasasena"},
+    {"code": "AHS_CHIKITSA", "role": "teeka", "label": "Sarvangasundari with Sasilekha (Chikitsasthana)", "author": "Arunadatta / Sasilekha"}
+  ]
+}

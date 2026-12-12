@@ -1,0 +1,82 @@
+name: Merge books (commentaries -> one master book)
+
+# Puts the commentary of several imported books under the verses of ONE master book (never writes the master's verses).
+# Run order:  plan (changes nothing, gives merge-plan.csv)  ->  look at it  ->  apply (type yes)  ->  undo if you do not like it.
+# Settings: pdf-import/merge-config.json.  Optional review decisions: pdf-import/merge-approvals.csv (id, decision yes/no, target).
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "plan = dry run, apply = write, undo = remove what apply added, compare = differences between two editions"
+        type: choice
+        default: plan
+        options: [plan, apply, undo, compare]
+      confirm:
+        description: "apply and undo write to Sanity: type yes"
+        default: ""
+      config:
+        description: "Merge settings file"
+        default: "merge-config.json"
+      approvals:
+        description: "Review decisions file (optional)"
+        default: "merge-approvals.csv"
+      master:
+        description: "compare only: Studio code of the master book, e.g. AHS"
+        default: ""
+      other:
+        description: "compare only: Studio code of the other edition, e.g. AHS_1890"
+        default: ""
+
+concurrency:
+  group: merge-books
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: pdf-import
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+      SANITY_DATASET: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+
+      - name: Offline tests
+        run: python tests/test_merge.py
+
+      - name: Check the confirmation
+        if: ${{ (inputs.action == 'apply' || inputs.action == 'undo') && inputs.confirm != 'yes' }}
+        run: |
+          echo "::error::apply and undo write to Sanity. Run again and type yes in the confirm box (run 'plan' first to see what would change)."
+          exit 1
+
+      - name: Run
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIG: ${{ inputs.config }}
+          APPROVALS: ${{ inputs.approvals }}
+          MASTER: ${{ inputs.master }}
+          OTHER: ${{ inputs.other }}
+        run: |
+          if [ "$ACTION" = "compare" ]; then
+            python merge_books.py compare --master "$MASTER" --other "$OTHER" --out merge-out
+          else
+            python merge_books.py "$ACTION" --config "$CONFIG" --approve "$APPROVALS" --out merge-out
+          fi
+
+      - name: Plan, backup and report files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: merge-results
+          if-no-files-found: ignore
+          path: pdf-import/merge-out/

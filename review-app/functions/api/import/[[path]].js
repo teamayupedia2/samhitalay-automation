@@ -32,7 +32,14 @@ function missing(env) {
 const clean = (s, max) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max)
 
 
-const slugify = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'book'   // same rule as pdf_import.py
+// same rule as slugify() in pdf_import.py: a name with non-English letters gets a short fingerprint, so books never share an ID
+export async function slugify(s) {
+  const name = String(s || '')
+  const base = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'book'
+  if (!/(?![\x00-\x7f])\p{L}/u.test(name)) return base
+  const hash = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(name.trim().normalize('NFC')))
+  return `${base}-${[...new Uint8Array(hash)].slice(0, 4).map((b) => b.toString(16).padStart(2, '0')).join('')}`
+}
 
 const sanityBase = (env) => `https://${env.SANITY_PROJECT_ID}.api.sanity.io/v2024-01-01/data`
 const ds = (env) => env.SANITY_DATASET || 'production'
@@ -52,16 +59,19 @@ async function sanityQuery(env, query) {
 
 // the request is recorded first, so it shows in "My imports" even before the GitHub run has started
 async function recordRequest(env, {name, language, code, url, kind, by, mode, author}) {
-  const id = `pdfImportJob-${slugify(name)}`, now = new Date().toISOString()
+  const slug = await slugify(name), id = `pdfImportJob-${slug}`, now = new Date().toISOString()
   await sanityMutate(env, [
-    {createIfNotExists: {_id: id, _type: 'pdfImportJob', name, slug: slugify(name), requestedAt: now}},
+    {createIfNotExists: {_id: id, _type: 'pdfImportJob', name, slug, requestedAt: now}},
+    // a new request starts a clean card: numbers of an earlier run must not show up as if they were this one's
+    {patch: {id, unset: ['pagesRead', 'pagesTotal', 'chapters', 'verses', 'flaggedVerses', 'matched', 'skippedCount', 'alreadyAttached',
+      'unmatched', 'missingChapters', 'pushedMode', 'lastRunUrl', 'inCatalog', 'kind', 'commentaryAuthor', 'commentaryTarget', 'code']}},
     {patch: {id, set: {status: 'queued', message: 'Waiting for the importer to start', book: name, language, sourceUrl: url, sourceKind: kind,
       requestedBy: by || '', requestedAt: now, updatedAt: now, ...(code ? {code} : {}),
       ...(mode === 'commentary' ? {kind: 'commentary', commentaryAuthor: author, commentaryTarget: code} : {})}}},
   ])
 }
 
-const JOBS_Q = `*[_type == "pdfImportJob"] | order(requestedAt desc)[0...100]{
+const JOBS_Q = `*[_type == "pdfImportJob" && _id != "pdfImportJob-book"] | order(requestedAt desc)[0...100]{
   _id, name, slug, book, code, language, sourceUrl, sourceKind, status, message, pagesRead, pagesTotal, chapters, verses, flaggedVerses,
   pushedMode, requestedAt, requestedBy, updatedAt, lastRunUrl, inCatalog,
   kind, commentaryAuthor, commentaryTarget, matched, skippedCount, alreadyAttached, unmatched, missingChapters,

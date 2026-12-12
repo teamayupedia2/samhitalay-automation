@@ -601,7 +601,7 @@ _TRAILING_NUM = re.compile(r"\s*॥\s*([0-9०-९]+)\s*॥\s*$")
 # the same letter layout as Devanagari, one Unicode block each, so the conversion is exact letter by letter (vowel signs,
 # virama, anusvara, visarga and digits included). Tamil is left alone (it has no letters for the aspirated/voiced sounds).
 _INDIC_BASES = (0x0980, 0x0A00, 0x0A80, 0x0B00, 0x0C00, 0x0C80, 0x0D00)       # Bengali Gurmukhi Gujarati Odia Telugu Kannada Malayalam
-_DEVA_LANGS = {"sanskrit", "hindi", "marathi", "nepali"}
+_DEVA_LANGS = {"sanskrit", "hindi", "marathi", "nepali", "konkani", "maithili", "prakrit", "pali"}
 
 
 def to_devanagari(text: str) -> str:
@@ -1257,8 +1257,69 @@ def push(chapters_dir: Path, commit: bool, force: bool, draft: bool, only: set[i
 # a book is just "Name | link" in links.txt, or the url + name boxes of the workflow.
 # --------------------------------------------------------------------------------------------
 
+def _non_latin(s: str) -> bool:
+    """True when the name has letters outside plain English letters (Devanagari, Kannada ...)."""
+    return any(ord(c) > 127 and unicodedata.category(c).startswith("L") for c in s)
+
+
+def _name_hash(s: str) -> str:
+    return hashlib.sha1(unicodedata.normalize("NFC", s.strip()).encode("utf-8")).hexdigest()[:8]
+
+
 def slugify(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-") or "book"
+    """ID of a book. The review site (functions/api/import) must use the same rule."""
+    base = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-") or "book"
+    # a Devanagari etc. name has no English letters to tell it apart, so a short fingerprint of the name is added
+    return f"{base}-{_name_hash(s)}" if _non_latin(s) else base
+
+
+LEGACY_SHARED = "book"       # old ID that every non-English name got: several books were mixed in it, so it is never processed
+
+
+def _source_dir(slug: str, url: str) -> Path:
+    return _cache("_old") / f"{slug}-{hashlib.sha1(url.encode('utf-8')).hexdigest()[:8]}"
+
+
+def _switch_source(slug: str, old_url: str, new_url: str):
+    """The same book name now points to another PDF: put the old pages and download aside (nothing is deleted)."""
+    import shutil
+    live, pdf = _cache(slug), _cache("_downloads") / f"{slug}.pdf"
+    aside = _source_dir(slug, old_url)
+    if live.exists():
+        shutil.rmtree(aside, ignore_errors=True)
+        aside.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(live), str(aside))
+    pdf.unlink(missing_ok=True)
+    back = _source_dir(slug, new_url)
+    if back.exists():
+        shutil.move(str(back), str(live))
+
+
+def reuse_pages(slug: str, pages_dir: Path) -> int:
+    """A page picture that was already read before (under the old shared ID, or an earlier link) is not read again."""
+    todo = [p for p in pages_dir.iterdir() if p.suffix in (".jpg", ".png", ".pdf") and not p.with_suffix(".json").exists()]
+    if not todo:
+        return 0
+    known = {}
+    for d in [_cache(LEGACY_SHARED), *_cache("_old").glob("*")]:
+        for f in (d / "pages").glob("p*.json"):
+            try:
+                sha = json.loads(f.read_text(encoding="utf-8")).get("_sha1")
+            except (OSError, ValueError):
+                continue
+            if sha:
+                known[sha] = f
+    n = 0
+    for p in todo:
+        f = known.get(hashlib.sha1(p.read_bytes()).hexdigest()) if known else None
+        if f:
+            data = json.loads(f.read_text(encoding="utf-8"))
+            data["_page"] = int(p.stem[1:])
+            p.with_suffix(".json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            n += 1
+    if n:
+        print(f"[{slug}] {n} page(s) were already read earlier; reused (no AI quota used)")
+    return n
 
 
 def make_book(name: str, url: str, language: str = "Hindi", code: str = "") -> dict:
@@ -1267,6 +1328,9 @@ def make_book(name: str, url: str, language: str = "Hindi", code: str = "") -> d
     cat = catalog.match(name, code)
     words = re.findall(r"[A-Za-z]+", name) or ["BOOK"]
     initials = "".join(w[0] for w in words).upper() if len(words) > 1 else words[0][:3].upper()
+    if not cat and not code.strip() and _non_latin(name):     # otherwise two such books would overwrite each other's chapters
+        words = ["".join(words).upper() + _name_hash(name).upper()]
+        initials = words[0]
     code = (cat["code"] if cat else (code.strip().upper() or "".join(words).upper()))
     book = {"url": url, "samhita": (cat["en"] if cat else name), "samhitaSanskrit": cat["sa"] if cat else "", "samhitaCode": code,
             "source": url, "translationLanguage": language, "translationAuthor": "",
@@ -1295,6 +1359,10 @@ def add_book(name: str, url: str, language: str = "Hindi", code: str = "", mode:
                     translationLanguage=language or "Sanskrit")
         if str(first_sthana).strip().isdigit():
             book["firstSthana"] = int(first_sthana)
+    if f.is_file():
+        old_url = json.loads(f.read_text(encoding="utf-8")).get("url") or ""
+        if old_url and url and old_url != url:
+            _switch_source(slug, old_url, url)
     f.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
     where = f"Studio code {book['samhitaCode']}" + ("" if book["inCatalog"] else " (NOT in structure.ts: it will show under 'Unlisted books')")
     print(f"added book '{name}' ({slug}) <- {url}; {where}")
@@ -1799,6 +1867,9 @@ def auto(args) -> int:
     review = os.environ.get("REVIEW_URL", "")
     pool, problems, rows, gained = None, 0, [], 0
     for name in only:
+        if name == LEGACY_SHARED:
+            print("[book] skipped: this old ID mixed several books. Add each of them again.")
+            continue
         load_book(name)
         report_job(name, "downloading")
         try:
@@ -1816,6 +1887,7 @@ def auto(args) -> int:
         if not BOOK.get("inCatalog", True):
             print(f"[{name}] note: {BOOK['samhitaCode']} is not in structure.ts; add it there so the Studio and site list it")
         split_pdf(pdf, pages_dir)
+        reuse_pages(name, pages_dir)
         pull_manual_pages(pages_dir)
         report_job(name, "reading", pagesRead=_counts(name)[0], pagesTotal=_counts(name)[1], message="")
         force_map = bool(BOOK.get("mapManually")) or os.environ.get("MAP_CODE", "").strip() == BOOK["samhitaCode"] \

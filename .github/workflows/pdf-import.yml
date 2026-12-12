@@ -95,7 +95,7 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Offline tests
-        run: python tests/test_assemble.py && python tests/test_auto.py && python tests/test_commentary.py
+        run: python tests/test_assemble.py && python tests/test_auto.py && python tests/test_commentary.py && python tests/test_slug.py
 
       - uses: actions/cache/restore@v4
         with:

@@ -1,0 +1,49 @@
+name: Samhita enrichment (chandas, scripts, tags, summaries, cross references, words)
+
+# Free steps (chandas, transliteration, checks, cross references) use no AI quota; tags + summaries use the same keys as the other jobs.
+# Settings: job/settings.env.  Run "calibrate" once you have reviewed some chapters.
+
+on:
+  schedule:
+    - cron: "30 2 * * *"       # UTC (India = +5:30): 08:00 and 20:00 IST, after the daily job. Delete a line to run less often.
+    - cron: "30 14 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "What to run"
+        type: choice
+        options: [all, det, ai, refs, words, words-stale, missing, check-links, calibrate]
+        default: all
+
+concurrency:
+  group: samhita-ai            # shared with the other AI jobs so they never compete for the same API quota
+  cancel-in-progress: false
+
+jobs:
+  enrich:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      DEEPSEEK_API_KEYS: ${{ secrets.DEEPSEEK_API_KEYS }}
+      LINK_KOSHALAYA_TOKEN: ${{ secrets.LINK_KOSHALAYA_TOKEN }}
+      LINK_DRAVYAGUNA_TOKEN: ${{ secrets.LINK_DRAVYAGUNA_TOKEN }}
+      LINK_KALPA_TOKEN: ${{ secrets.LINK_KALPA_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Self-test (offline)
+        run: python tests/test_sanskrit_tools.py && python tests/test_crossref.py && python tests/test_words.py
+      - name: Enrich
+        run: python job/enrich_daily.py --mode ${{ inputs.mode || 'all' }}
+      - name: Keep the list of lemmas missing from Koshalaya
+        if: ${{ inputs.mode == 'missing' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: missing-lemmas
+          path: missing_lemmas.csv

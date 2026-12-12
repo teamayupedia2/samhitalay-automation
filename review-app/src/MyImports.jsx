@@ -122,7 +122,7 @@ export default function MyImports({api, post}) {
   }
 
   const total = jobs?.length || 0
-  const finished = jobs?.filter((j) => j.status === 'pushed').length || 0
+  const finished = jobs?.filter((j) => ['pushed', 'attached'].includes(j.status)).length || 0
   return (
     <main>
       <div className="card">

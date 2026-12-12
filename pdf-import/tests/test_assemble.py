@@ -270,3 +270,18 @@ with tempfile.TemporaryDirectory() as d:
     rep = (d / "report.txt").read_text(encoding="utf-8")
     assert "footnotes not attached: 1 on 1 page(s)" in rep and "p1: footnote(s) 1" in rep, rep
 print("lost-footnote report ok")
+
+# Hindi commentary labelled "mula" by the page layout (top of a column) must land in tika, not become a verse
+m.load_book("rasendrachintamani"); m.BOOK["translationLanguage"] = "Hindi"
+assert m.looks_like_commentary("अर्थ-जो मूर्च्छित हुआ पारद मनुष्यों के समस्त रोगों को दूर करता है") and not m.looks_like_commentary("नमः शिवाय । शान्ताय सर्वसिद्धिप्रदाय च ॥")
+assert not m.looks_like_commentary("मूर्च्छितो हरते रोगान् बद्धः खेचरतां व्रजेत् ।") and not m.looks_like_commentary("तृतीयः श्लोकः")
+pg = [{"_page": 1, "blocks": [
+    {"kind": "chapter_title", "text": "प्रथमोऽध्यायः", "number": 1},
+    {"kind": "mula", "text": "मूर्च्छितो हरते रोगान् बद्धः खेचरतां व्रजेत् ॥", "number": 3},
+    {"kind": "mula", "text": "अर्थ-जो मूर्च्छित हुआ पारद मनुष्यों के समस्त रोगों को दूर करता है और बँधा हुआ आकाश में उड़ना देता है", "number": 3}]}]
+with tempfile.TemporaryDirectory() as d:
+    d = Path(d); (d / "pages").mkdir(); (d / "pages" / "p0001.json").write_text(json.dumps(pg[0], ensure_ascii=False))
+    ch = m.assemble(d / "pages", d / "chapters", d / "report.txt", quiet=True)
+    v = ch[0]["verses"]
+    assert len(v) == 1 and v[0]["tika"].startswith("अर्थ-जो मूर्च्छित") and "missing-tika" not in v[0]["flags"], v
+print("hindi-in-mula test ok")

@@ -123,7 +123,7 @@ def build(book: dict, chapters: list[dict], front: dict, archive: dict, cat: dic
         "titleEn": pick(cat and cat["en"], book.get("samhita"), front.get("titleEn")) or "",
         "group": (cat or {}).get("group", ""),
         "flat": bool((cat or {}).get("flat", False)),
-        "commentaryLanguage": book.get("translationLanguage") or "",
+        "commentaryLanguage": "" if str(book.get("translationLanguage") or "").strip().lower() == "no commentary" else book.get("translationLanguage") or "",
         "subtitle": front.get("subtitle") or "",
         "authors": front.get("authors") or ([archive["creator"]] if archive.get("creator") else []),
         "commentators": front.get("commentators") or [], "translators": front.get("translators") or [], "editors": front.get("editors") or [],

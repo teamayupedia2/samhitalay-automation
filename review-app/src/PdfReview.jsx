@@ -152,7 +152,7 @@ function Verse({u, chapterId, data, onSaved}) {
         <div className="pdftxt">
           <small>Sanskrit (read from the page)</small>
           <textarea data-m="1" ref={mulaRef} rows={grow(mula, 4)} value={mula} onFocus={() => { last.current = 'mula' }} onChange={(e) => { setMula(e.target.value); setNote('') }} />
-          <small>{u.language || 'Commentary'} commentary {u.hasTika ? '' : '(none found)'}</small>
+          <small>{u.language === 'No commentary' ? 'No commentary in this book' : <>{u.language || 'Commentary'} commentary {u.hasTika ? '' : '(none found)'}</>}</small>
           <textarea ref={tikaRef} rows={grow(tika, 3, 18)} value={tika} onFocus={() => { last.current = 'tika' }} onChange={(e) => { setTika(e.target.value); setNote('') }} />
           <NotesPanel u={u} />
           <div className="helper">{KEYS.map((k) => <button key={k} className="alt" onMouseDown={(e) => { e.preventDefault(); ins(k) }}>{k}</button>)}</div>
@@ -347,7 +347,7 @@ function ReadVerse({u, data}) {
         <div className="pdftxt">
           <small>Sanskrit (read from the page)</small>
           <p lang="sa" style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}><Marked text={u.mula} notes={u.notes} target="mula" /></p>
-          <small>{u.language || 'Commentary'} commentary {u.hasTika ? '' : '(none found)'}</small>
+          <small>{u.language === 'No commentary' ? 'No commentary in this book' : <>{u.language || 'Commentary'} commentary {u.hasTika ? '' : '(none found)'}</>}</small>
           <p style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}><Marked text={u.tika} notes={u.notes} target="tika" /></p>
           <NotesPanel u={u} />
           {real(u).filter(hint).map((f) => <div key={f}><small><b>{f}</b>: {hint(f)}</small></div>)}

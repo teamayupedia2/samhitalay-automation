@@ -31,7 +31,8 @@ PDF_HOSTS = ("archive.org", "drive.google.com")            # pages that resolve 
 
 
 def slugify(s: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-") or "book"
+    from pdf_import import slugify as same_rule
+    return same_rule(s)
 
 
 def load_sources(path: Path = HERE / "sources.json") -> dict:

@@ -3,7 +3,7 @@
 sanity_ai_daily.py - daily job for the Samhita Sanity dataset.
 
 For each chapter that still has verses/groups with an empty `sandhiviccheda`
-or `anvaya`, it asks Gemini (then DeepSeek as fallback) for sandhi-viccheda,
+or `anvaya`, it asks Gemini (then DeepSeek / OpenRouter as fallback) for sandhi-viccheda,
 anvaya and a translation, then writes the result into the LIVE (published)
 fields with reviewStatus = "unreviewed". It keeps going chapter after chapter
 until the daily quota of every key is used up (or --max-chapters is reached),
@@ -26,7 +26,8 @@ COMMANDS
 
 ENV (see CONFIG below)
   SANITY_PROJECT_ID  SANITY_DATASET  SANITY_TOKEN (editor token)
-  GEMINI_API_KEYS=k1,k2   DEEPSEEK_API_KEYS=k1,k2   PROVIDERS=gemini,deepseek
+  GEMINI_API_KEYS=k1,k2   DEEPSEEK_API_KEYS=k1,k2   OPENROUTER_API_KEYS=k1   PROVIDERS=gemini,deepseek,openrouter
+  OPENROUTER_MODEL=vendor/model   OPENROUTER_FALLBACK_MODELS=a/b,c/d   OPENROUTER_RPM
   GEMINI_MODEL  DEEPSEEK_MODEL  GEMINI_RPM  GEMINI_RPD  DEEPSEEK_RPM
   BATCH_SIZE=8  TRANSLATION_LANGS=English,Hindi  CHAPTER_FILTER='samhitaCode=="CS"'
   STUDIO_URL  REVIEWERS=a@x.com,b@y.com  SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASS MAIL_FROM
@@ -88,12 +89,17 @@ BATCH = int(E("BATCH_SIZE", "8"))                # verses per AI request (bigger
 TRANSLATION_AUTHOR = E("TRANSLATION_AUTHOR", "").strip()    # shown as "Translated by"; empty = no name at all
 LANGS = _split(E("TRANSLATION_LANGS", "English"))
 PROVIDERS = _split(E("PROVIDERS", "gemini,deepseek"))
-KEYS = {"gemini": _split(E("GEMINI_API_KEYS")), "deepseek": _split(E("DEEPSEEK_API_KEYS"))}
-MODELS = {"gemini": E("GEMINI_MODEL", "gemini-3.8-flash"), "deepseek": E("DEEPSEEK_MODEL", "deepseek-chat")}
+KEYS = {"gemini": _split(E("GEMINI_API_KEYS")), "deepseek": _split(E("DEEPSEEK_API_KEYS")),
+        "openrouter": _split(E("OPENROUTER_API_KEYS"))}
+MODELS = {"gemini": E("GEMINI_MODEL", "gemini-3.8-flash"), "deepseek": E("DEEPSEEK_MODEL", "deepseek-chat"),
+          "openrouter": (_split(E("OPENROUTER_MODEL")) or ["deepseek/deepseek-chat"])[0]}
 # Models tried in this order on the SAME key before moving to the next key (quota is per model).
 MODEL_CHAIN = {"gemini": [MODELS["gemini"]] + [m for m in _split(E("GEMINI_FALLBACK_MODELS")) if m != MODELS["gemini"]],
-               "deepseek": [MODELS["deepseek"]]}
-RPM = {"gemini": int(E("GEMINI_RPM", "5")), "deepseek": int(E("DEEPSEEK_RPM", "30"))}
+               "deepseek": [MODELS["deepseek"]],
+               # OpenRouter: OPENROUTER_MODEL is the first choice, OPENROUTER_FALLBACK_MODELS (comma separated) follow.
+               "openrouter": [MODELS["openrouter"]] + [m for m in _split(E("OPENROUTER_FALLBACK_MODELS")) if m != MODELS["openrouter"]]}
+RPM = {"gemini": int(E("GEMINI_RPM", "5")), "deepseek": int(E("DEEPSEEK_RPM", "30")),
+       "openrouter": int(E("OPENROUTER_RPM", "20"))}
 GEMINI_RPD = int(E("GEMINI_RPD", "0"))           # per key/project, from AI Studio > Rate limit
 CACHE = Path(E("CACHE_DIR", ".ai_cache"))
 
@@ -448,17 +454,37 @@ def _post_deepseek(key, system, user, model=None):
                          headers={"Authorization": f"Bearer {key}"}, json=body, timeout=240)
 
 
+def _post_openrouter(key, system, user, model=None):
+    """OpenRouter speaks the OpenAI chat format. The model id looks like 'vendor/model', e.g. deepseek/deepseek-chat."""
+    body = {
+        "model": model or MODELS["openrouter"],
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+        "response_format": {"type": "json_object"},
+        "temperature": 0.2,
+    }
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+               "HTTP-Referer": E("OPENROUTER_REFERER", "https://github.com/samhitalay-automation"),   # optional, only for OpenRouter's rankings
+               "X-Title": "samhitalay-automation"}
+    return requests.post("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=body,
+                         timeout=int(E("GEMINI_TIMEOUT", "240")))
+
+
+POSTERS = {"gemini": _post_gemini, "deepseek": _post_deepseek, "openrouter": _post_openrouter}
+
+
 def _extract(provider, j):
     if provider == "gemini":
         text = j["candidates"][0]["content"]["parts"][0]["text"]
     else:
+        if j.get("error") and not j.get("choices"):      # OpenRouter: HTTP 200 with an error body when the upstream model failed
+            raise ValueError("provider error: " + str(j["error"])[:120])
         text = j["choices"][0]["message"]["content"]
     return json.loads(re.sub(r"^```(?:json)?|```$", "", text.strip()).strip())
 
 
 def request_json(provider, key, user, model=None, system=None):
     model = model or MODELS[provider]
-    post = _post_gemini if provider == "gemini" else _post_deepseek
+    post = POSTERS[provider]
     who = f"{klabel(provider, key)} / {model}"
     timeouts = hits5xx = 0
     for attempt in range(3):
@@ -484,7 +510,7 @@ def request_json(provider, key, user, model=None, system=None):
             raise ModelNotFound(f"not found/retired. {brief[:160]}")
         if r.status_code in (401, 402, 403):
             raise KeyDead(f"HTTP {r.status_code}: {r.text[:150]}")
-        if r.status_code == 429 and ("perday" in low or "per day" in low):
+        if r.status_code == 429 and ("perday" in low or "per day" in low or "per-day" in low):   # "per-day": OpenRouter free models
             raise ModelDead(f"daily quota used: {brief[:240]}")
         if r.status_code in (500, 502, 503, 504):               # Google-side overload: do not hammer it
             hits5xx += 1
