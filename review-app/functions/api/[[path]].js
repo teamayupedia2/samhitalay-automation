@@ -8,6 +8,7 @@ import {bookRank, catalogGroups, bookInfo, withBook} from '../../lib/catalog.js'
 import {isMachineMeta, isDraftMeta, isMachineTranslation, wasEdited} from '../../lib/markers.js'
 import {onRequest as pdfApi} from './pdf/[[path]].js'
 import {onRequest as importApi} from './import/[[path]].js'
+import {onRequest as booksApi} from './books/[[path]].js'
 
 const LIST = `*[_type == "chapter" && aiBatch.reviewStatus == "unreviewed" && !(_id in path("drafts.**"))]
   | order(aiBatch.generatedAt asc){_id, title, samhitaCode, sthana, chapter, "units": aiBatch.units, "flagged": aiBatch.flagged}`
@@ -68,6 +69,7 @@ function pick(units, n) { // flagged units first, then random
 export async function onRequest(ctx) {
   const pth = new URL(ctx.request.url).pathname
   if (pth.startsWith('/api/pdf/')) return pdfApi(ctx)
+  if (pth === '/api/books' || pth.startsWith('/api/books/')) return booksApi(ctx)
   if (pth === '/api/import' || pth.startsWith('/api/import/')) return importApi(ctx)
   return mainApi(ctx)
 }

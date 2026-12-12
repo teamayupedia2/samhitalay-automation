@@ -1,0 +1,33 @@
+name: Rename a book code
+
+# Started from the review site: "Book codes" tab. preview = read only, apply = rename (documents are backed up first).
+on:
+  workflow_dispatch:
+    inputs:
+      old: {description: "Current code", default: ""}
+      new: {description: "New code", default: ""}
+      apply: {description: "Really rename (otherwise preview only)", type: boolean, default: false}
+
+concurrency:
+  group: rename-code
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r pdf-import/requirements.txt
+      - name: Rename
+        working-directory: pdf-import
+        env: {OLD: "${{ inputs.old }}", NEW: "${{ inputs.new }}", APPLY: "${{ inputs.apply && '--apply' || '' }}"}
+        run: python rename_code.py "$OLD" "$NEW" $APPLY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: rename-backup, path: pdf-import/backups/, if-no-files-found: ignore}

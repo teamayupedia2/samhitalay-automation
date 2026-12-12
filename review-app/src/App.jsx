@@ -2,6 +2,7 @@ import {useEffect, useMemo, useState} from 'react'
 import PdfReview from './PdfReview.jsx'
 import AddBook from './AddBook.jsx'
 import MyImports from './MyImports.jsx'
+import BookCodes from './BookCodes.jsx'
 
 const api = async (path, opts) => {
   const r = await fetch(path, opts)
@@ -458,17 +459,18 @@ export default function App() {
     <>
       <nav className="nav">
         <span>
-          {[['sample', 'Sample review'], ['all', 'All verses'], ['tr', 'Translations'], ['pdf', 'PDF review'], ['add', 'Add book'], ['imports', 'My imports'], ['history', 'History']].map(([k, label]) => (
+          {[['sample', 'Sample review'], ['all', 'All verses'], ['tr', 'Translations'], ['pdf', 'PDF review'], ['add', 'Add book'], ['imports', 'My imports'], ['codes', 'Book codes'], ['history', 'History']].map(([k, label]) => (
             <button key={k} className={'tab' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{label}</button>
           ))}
         </span>
-        <span className="who">{me} <button className="alt" onClick={logout}>Sign out</button></span>
+        <span className="who"><small title="If this is not the newest version number, the latest files are not deployed yet">v2026-12-12b</small> {me} <button className="alt" onClick={logout}>Sign out</button></span>
       </nav>
       {tab === 'sample' && <Sample me={me} />}
       {tab === 'all' && <Browse me={me} />}
       {tab === 'tr' && <Translations me={me} />}
       {tab === 'pdf' && <PdfReview me={me} api={api} post={post} />}
       {tab === 'add' && <AddBook api={api} post={post} />}
+      {tab === 'codes' && <BookCodes api={api} post={post} />}
       {tab === 'imports' && <MyImports api={api} post={post} />}
       {tab === 'history' && <History />}
     </>

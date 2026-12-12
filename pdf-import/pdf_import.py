@@ -161,6 +161,7 @@ without the hyphen. If the LAST word of the page is cut with a hyphen, keep the 
 - Verse numbers: a mula or tika block ends with "॥ N ॥" (Devanagari digits). Remove that final "॥ N ॥" from "text" \
 and put N as an integer in "number". If a block does not end with a number (it continues on the next page), "number" is null.
 - A new mula block starts wherever large type starts again after small type. Never merge mula and tika.
+- The kind comes from what the text IS, not only from where it sits: Sanskrit verses are mula; text in the commentary language (Hindi, Marathi, English ...) is ALWAYS tika, even when it is the first block of a column or page because the tika of the verse before has run over a column or page break, and even when it begins with "अर्थ-". A tika block that continues across a column or page break stays tika, with "startsMidBlock": true when it opens the page.
 - Footnote marks: a small raised number (१ २ ३ or ¹ ² ³) inside mula or tika text points to a footnote at the bottom of the page. \
 Write it as [[N]] (N in Western digits) directly after the word it follows, for example "बद्धः[[1]]". Never leave it as a plain digit. \
 Use [[N]] for footnote marks only.
@@ -175,6 +176,29 @@ def no_commentary(book: dict | None = None) -> bool:
     """True for books printed WITHOUT a commentary / translation (language chosen as 'No commentary')."""
     lang = str((book if book is not None else BOOK).get("translationLanguage") or "").strip().lower()
     return lang in ("no commentary", "none", "no tika", "nil", "-")
+
+
+# Hindi / Marathi function words. Sanskrit root text never has them, so a block that is full of them is commentary even when the
+# page layout made the reader call it "mula" (e.g. the small-type Hindi that continues at the top of the next column).
+_HI_WORDS = set("है हैं के की का को से में और हुआ हुई हुए करता करती करते करने वाला वाले वाली जो यह इस उस था थी थे हो पर ही भी तो कि तथा द्वारा लिए अर्थात् होता होती होते देता देती देते जाता जाती जाते सकता सकती चाहिए".split())
+_MR_WORDS = set("आहे आणि आणी म्हणजे च्या मध्ये केले करतो करते होतो होते त्याचे त्याला ज्या ची चा चे ला ना".split())
+_ARTH_START = re.compile(r"^\s*(?:भावार्थ|अर्थ|अनुवाद|हिन्दी\s*अनुवाद|भाषा)\s*[-–—:]")
+
+
+def looks_like_commentary(text: str, book: dict | None = None) -> bool:
+    """True when `text` (read as "mula") is really Hindi/Marathi commentary. Only for books whose commentary language is Hindi or Marathi."""
+    lang = str((book if book is not None else BOOK).get("translationLanguage") or "").strip().lower()
+    words = _MR_WORDS if lang == "marathi" else _HI_WORDS if lang == "hindi" else None
+    if words is None:
+        return False
+    toks = [t.strip("।॥,;:.()[]-–—'\"") for t in (text or "").split()]
+    toks = [t for t in toks if t]
+    if len(toks) < 4:
+        return False
+    hits = sum(t in words for t in toks)
+    if _ARTH_START.match(text) and hits >= 2:
+        return True
+    return hits >= 3 and hits / len(toks) >= 0.15
 
 
 NO_TIKA_NOTE = ("IMPORTANT: this book has NO commentary and NO translation. Never use the kind \"tika\". Everything that is root text "
@@ -825,6 +849,9 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             kind, text, num = b["kind"], b["text"], b.get("number")
             if kind == "tika" and nocomm:
                 kind = "mula"                                  # a book without commentary has no tika
+            if kind == "mula" and not nocomm and looks_like_commentary(text):
+                kind = "tika"                                  # Hindi/Marathi text the page layout made look like a verse
+                issues.append(f"p{pno}: a block read as verse text is commentary (Hindi words), moved to tika: {text[:50]}...")
             if kind == "footnote":
                 continue                                 # collected above
             if kind == "reference":
