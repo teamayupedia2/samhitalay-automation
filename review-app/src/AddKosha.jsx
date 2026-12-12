@@ -1,0 +1,105 @@
+import {useEffect, useState} from 'react'
+
+// "Add kosha" tab: a scanned dictionary (kosha) on Internet Archive (or any direct PDF link). The Koshalaya jobs on GitHub read it page by page
+// and write DRAFT glossary entries, which are reviewed in the "Glossary" tab. Progress is shown below.
+// API: POST /api/kosha/add, POST /api/kosha/continue, GET /api/kosha/jobs, GET /api/kosha/runs   (functions/api/kosha/[[path]].js)
+const STATUS = {queued: 'Waiting to start', reading: 'Reading pages', drafts_ready: 'Drafts ready to review', error: 'Problem'}
+const when = (t) => (t ? new Date(t).toLocaleString() : '')
+
+export default function AddKosha({api, post}) {
+  const [f, setF] = useState({name: '', url: '', first: '', last: '', workCode: '', layout: '', langAbbr: '', refAbbr: ''})
+  const [more, setMore] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState(null)
+  const [jobs, setJobs] = useState([])
+  const [runs, setRuns] = useState([])
+  const [err, setErr] = useState('')
+
+  const load = () => {
+    api('/api/kosha/jobs').then((r) => { setJobs(r.jobs || []); setErr('') }).catch((e) => setErr(e.message))
+    api('/api/kosha/runs').then((r) => setRuns(r.runs || [])).catch(() => {})
+  }
+  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t) }, [])
+
+  const set = (k) => (e) => setF({...f, [k]: e.target.value})
+  const ready = f.name.trim() && /^https?:\/\//i.test(f.url.trim()) && ((!f.first && !f.last) || (Number(f.first) > 0 && Number(f.last) >= Number(f.first)))
+
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true); setMsg(null)
+    try {
+      await post('/api/kosha/add', {...f, url: f.url.trim(), name: f.name.trim()})
+      setMsg({ok: true, text: `Started: ${f.name.trim()}. The first pages are read within a few minutes; follow the progress on the right. When every page is read, the drafts appear in the “Glossary” tab.`})
+      setF({name: '', url: '', first: '', last: '', workCode: '', layout: '', langAbbr: '', refAbbr: ''})
+      setTimeout(load, 4000)
+    } catch (x) { setMsg({ok: false, text: x.message}) }
+    setBusy(false)
+  }
+  const again = async (slug) => { try { await post('/api/kosha/continue', {slug}); setTimeout(load, 3000) } catch (x) { setErr(x.message) } }
+
+  return (
+    <main style={{display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'flex-start'}}>
+      <form className="card" onSubmit={submit} style={{flex: '1 1 300px', maxWidth: 380}}>
+        <h2>Add a kosha</h2>
+        <p className="muted">A scanned dictionary (kosha). Its pages are read one by one; every headword becomes a draft glossary entry (a new term, or extra items for a term Koshalaya already has) for you to review.</p>
+        <label>Kosha name
+          <input value={f.name} onChange={set('name')} maxLength={120} placeholder="e.g. Ashtanga Hridaya Kosha (K. M. Vaidya, 1936)" />
+        </label>
+        <label>Link (Internet Archive page or a direct .pdf link)
+          <input value={f.url} onChange={set('url')} placeholder="https://archive.org/details/..." />
+        </label>
+        <div style={{display: 'flex', gap: 8}}>
+          <label style={{flex: 1}}>First page (optional)
+            <input type="number" min="1" value={f.first} onChange={set('first')} />
+          </label>
+          <label style={{flex: 1}}>Last page (optional)
+            <input type="number" min="1" value={f.last} onChange={set('last')} />
+          </label>
+        </div>
+        <small className="muted">Leave both empty: the whole book is read, and the AI skips the title page, preface, abbreviation list and index by itself. Fill them only to read a part, e.g. 5 pages as a test (PDF page numbers as in the viewer: “Page 62 (81/683)” means 81).</small>
+        <div style={{margin: '8px 0'}}><a href="#" onClick={(e) => { e.preventDefault(); setMore(!more) }}>{more ? 'Hide' : 'Show'} optional details (they make the reading better)</a></div>
+        {more && (
+          <>
+            <label>How one entry looks
+              <textarea rows={3} value={f.layout} onChange={set('layout')} placeholder="e.g. bold headword, then a reference like सू. ६, then a Sanskrit explanation in quotes, then meanings in Marathi, Gujarati, Hindi, English." />
+            </label>
+            <label>Language abbreviations used in the book (one per line: abbreviation = language code)
+              <textarea rows={4} value={f.langAbbr} onChange={set('langAbbr')} placeholder={'मरा. = mr\nगुज. = gu\nहि. = hi\nइं. = en'} />
+            </label>
+            <label>Reference abbreviations (abbreviation = meaning)
+              <textarea rows={3} value={f.refAbbr} onChange={set('refAbbr')} placeholder={'सू. = Sutrasthana\nचि. = Chikitsasthana'} />
+            </label>
+            <label>Code of the base text the references point to (optional)
+              <input value={f.workCode} onChange={set('workCode')} maxLength={20} placeholder="AH" />
+            </label>
+          </>
+        )}
+        <button className="primary" disabled={!ready || busy}>{busy ? 'Starting…' : 'Start import'}</button>
+        {msg && <p className={msg.ok ? 'muted' : 'err'}>{msg.text}</p>}
+        <small className="muted">Check that the book may be used (public domain or with permission) before you publish what comes out of it.</small>
+      </form>
+
+      <div className="card" style={{flex: '2 1 380px'}}>
+        <b>My koshas</b> <button type="button" className="alt" onClick={load}>Refresh</button>
+        {err && <p className="err">{err}</p>}
+        {!jobs.length && !err && <p className="muted">Nothing yet.</p>}
+        {jobs.map((j) => (
+          <div key={j._id} style={{borderTop: '1px solid #eee', padding: '8px 0'}}>
+            <b>{j.name}</b> <small className="muted">{j.pdfFirst ? `pages ${j.pdfFirst}–${j.pdfLast}` : 'whole book'} · {STATUS[j.status] || j.status}</small><br />
+            <small>
+              {j.pagesTotal ? `${j.pagesRead || 0} of ${j.pagesTotal} pages read` : ''}
+              {j.pending || j.approved || j.exported ? ` · drafts: ${j.pending} to review, ${j.approved} approved, ${j.exported} exported` : ''}
+            </small><br />
+            {j.message && <small className="muted">{j.message}</small>}<br />
+            <small className="muted">{when(j.updatedAt)}{j.requestedBy ? ` · ${j.requestedBy}` : ''}</small>{' '}
+            {j.lastRunUrl && <small><a href={j.lastRunUrl} target="_blank" rel="noreferrer">log</a></small>}{' '}
+            {j.url && <small><a href={j.url} target="_blank" rel="noreferrer">open the book</a></small>}{' '}
+            {(j.status === 'reading' || j.status === 'error' || j.status === 'queued') && <button type="button" className="alt" onClick={() => again(j.slug)}>Read more now</button>}
+          </div>
+        ))}
+        <p style={{marginTop: 12}}><b>Recent runs</b></p>
+        {runs.map((r) => <div key={r.id}><a href={r.url} target="_blank" rel="noreferrer">{when(r.at)}</a> <small className="muted">{r.event} · {r.conclusion || r.status}</small></div>)}
+      </div>
+    </main>
+  )
+}

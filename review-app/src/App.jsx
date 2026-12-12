@@ -3,6 +3,8 @@ import PdfReview from './PdfReview.jsx'
 import AddBook from './AddBook.jsx'
 import MyImports from './MyImports.jsx'
 import BookCodes from './BookCodes.jsx'
+import AddKosha from './AddKosha.jsx'
+import GlossaryReview from './GlossaryReview.jsx'
 
 const api = async (path, opts) => {
   const r = await fetch(path, opts)
@@ -459,7 +461,7 @@ export default function App() {
     <>
       <nav className="nav">
         <span>
-          {[['sample', 'Sample review'], ['all', 'All verses'], ['tr', 'Translations'], ['pdf', 'PDF review'], ['add', 'Add book'], ['imports', 'My imports'], ['codes', 'Book codes'], ['history', 'History']].map(([k, label]) => (
+          {[['sample', 'Sample review'], ['all', 'All verses'], ['tr', 'Translations'], ['pdf', 'PDF review'], ['add', 'Add book'], ['imports', 'My imports'], ['kosha', 'Add kosha'], ['gloss', 'Glossary'], ['codes', 'Book codes'], ['history', 'History']].map(([k, label]) => (
             <button key={k} className={'tab' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{label}</button>
           ))}
         </span>
@@ -472,6 +474,8 @@ export default function App() {
       {tab === 'add' && <AddBook api={api} post={post} />}
       {tab === 'codes' && <BookCodes api={api} post={post} />}
       {tab === 'imports' && <MyImports api={api} post={post} />}
+      {tab === 'kosha' && <AddKosha api={api} post={post} />}
+      {tab === 'gloss' && <GlossaryReview api={api} post={post} />}
       {tab === 'history' && <History />}
     </>
   )
