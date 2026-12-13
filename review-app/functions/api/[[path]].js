@@ -11,6 +11,7 @@ import {onRequest as importApi} from './import/[[path]].js'
 import {onRequest as booksApi} from './books/[[path]].js'
 import {onRequest as koshaApi} from './kosha/[[path]].js'
 import {onRequest as glossApi} from './gloss/[[path]].js'
+import {onRequest as linksApi} from './links/[[path]].js'
 
 const LIST = `*[_type == "chapter" && aiBatch.reviewStatus == "unreviewed" && !(_id in path("drafts.**"))]
   | order(aiBatch.generatedAt asc){_id, title, samhitaCode, sthana, chapter, "units": aiBatch.units, "flagged": aiBatch.flagged}`
@@ -73,6 +74,7 @@ export async function onRequest(ctx) {
   if (pth.startsWith('/api/pdf/')) return pdfApi(ctx)
   if (pth === '/api/books' || pth.startsWith('/api/books/')) return booksApi(ctx)
   if (pth === '/api/kosha' || pth.startsWith('/api/kosha/')) return koshaApi(ctx)
+  if (pth === '/api/links' || pth.startsWith('/api/links/')) return linksApi(ctx)
   if (pth === '/api/gloss' || pth.startsWith('/api/gloss/')) return glossApi(ctx)
   if (pth === '/api/import' || pth.startsWith('/api/import/')) return importApi(ctx)
   return mainApi(ctx)

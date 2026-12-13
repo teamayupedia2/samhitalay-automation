@@ -5,6 +5,7 @@ import MyImports from './MyImports.jsx'
 import BookCodes from './BookCodes.jsx'
 import AddKosha from './AddKosha.jsx'
 import GlossaryReview from './GlossaryReview.jsx'
+import LinkBox from './LinkBox.jsx'
 
 const api = async (path, opts) => {
   const r = await fetch(path, opts)
@@ -465,7 +466,7 @@ export default function App() {
             <button key={k} className={'tab' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{label}</button>
           ))}
         </span>
-        <span className="who"><small title="If this is not the newest version number, the latest files are not deployed yet">v2026-12-12b</small> {me} <button className="alt" onClick={logout}>Sign out</button></span>
+        <span className="who"><small title="If this is not the newest version number, the latest files are not deployed yet">v2026-12-13a</small> {me} <button className="alt" onClick={logout}>Sign out</button></span>
       </nav>
       {tab === 'sample' && <Sample me={me} />}
       {tab === 'all' && <Browse me={me} />}
@@ -477,6 +478,7 @@ export default function App() {
       {tab === 'kosha' && <AddKosha api={api} post={post} />}
       {tab === 'gloss' && <GlossaryReview api={api} post={post} />}
       {tab === 'history' && <History />}
+      <LinkBox api={api} post={post} />
     </>
   )
 }
