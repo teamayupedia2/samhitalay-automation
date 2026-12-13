@@ -25,7 +25,7 @@ pages = [
 with tempfile.TemporaryDirectory() as d:
     d = Path(d); (d / "pages").mkdir()
     for p in pages:
-        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False))
+        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
     ch = m.assemble(d / "pages", d / "chapters", d / "report.txt")
     v = ch[0]["verses"]
     assert len(ch) == 1 and [x["number"] for x in v] == [1, 2, 4], v
@@ -82,7 +82,7 @@ pgs2 = [{"_page": 1, "blocks": [
     {"kind": "colophon", "text": "इति प्रथमोऽध्यायः"}]}]
 with tempfile.TemporaryDirectory() as d:
     d = Path(d); (d / "pages").mkdir()
-    (d / "pages" / "p0001.json").write_text(json.dumps(pgs2[0], ensure_ascii=False))
+    (d / "pages" / "p0001.json").write_text(json.dumps(pgs2[0], ensure_ascii=False), encoding="utf-8")
     c = m.assemble(d / "pages", d / "chapters", d / "r.txt", quiet=True)[0]["verses"]
     assert c[0]["flags"] == ["missing-tika"] and c[0]["boxes"] == [{"page": 1, "box": [100, 50, 220, 950]}], c[0]
     assert c[1]["flags"] == ["meter-31-of-32", "missing-tika"], c[1]["flags"]
@@ -96,15 +96,15 @@ with tempfile.TemporaryDirectory() as d:
     seq = {"n": 0}
     def fake_ocr(pool, model, src, dst, retries=6, extra="", clean=False):
         seq["n"] += 1; assert clean and "meter-31-of-32" in extra
-        dst.write_text(json.dumps(good, ensure_ascii=False)); return "ok"
+        dst.write_text(json.dumps(good, ensure_ascii=False), encoding="utf-8"); return "ok"
     real = m.ocr_page; m.ocr_page = fake_ocr
     (d / "pages" / "p0001.jpg").write_bytes(b"x")
     tried, kept = m.retry_flagged(d / "pages", d, None, "model", 10)
     assert (tried, kept) == (1, 1) and seq["n"] == 1
     assert m.retry_flagged(d / "pages", d, None, "model", 10)[0] == 0          # each page is tried only once
     bad = json.loads(json.dumps(pgs2[0])); bad["blocks"][1]["text"] = "क"      # worse read -> discarded
-    (d / "pages" / "p0001.json").write_text(json.dumps(pgs2[0], ensure_ascii=False)); (d / "retried.json").unlink()
-    m.ocr_page = lambda *a, **k: (k.get("extra") and None) or a[3].write_text(json.dumps(bad, ensure_ascii=False)) and "ok"
+    (d / "pages" / "p0001.json").write_text(json.dumps(pgs2[0], ensure_ascii=False), encoding="utf-8"); (d / "retried.json").unlink()
+    m.ocr_page = lambda *a, **k: (k.get("extra") and None) or a[3].write_text(json.dumps(bad, ensure_ascii=False), encoding="utf-8") and "ok"
     assert m.retry_flagged(d / "pages", d, None, "model", 10) == (1, 0)
     assert json.loads((d / "pages" / "p0001.json").read_text()) == pgs2[0]
     m.ocr_page = real
@@ -117,7 +117,7 @@ class Fake(m.Sanity):
 with tempfile.TemporaryDirectory() as d:
     d = Path(d); (d / "chapters").mkdir()
     chap = {"chapter": 1, "chapterName": "x", "verses": [{"number": 1, "mula": "नमः ॥", "tika": "", "pages": [1], "flags": []}]}
-    (d / "chapters" / "chapter-01.json").write_text(json.dumps(chap, ensure_ascii=False))
+    (d / "chapters" / "chapter-01.json").write_text(json.dumps(chap, ensure_ascii=False), encoding="utf-8")
     fk = Fake(); m.Sanity = lambda: fk
     m.push(d / "chapters", True, False, False, None)
     cid = "chapter-RASENDRACINTAMANI-01"; assert cid in fk.docs
@@ -180,7 +180,7 @@ pg = [
 with tempfile.TemporaryDirectory() as d:
     d = Path(d); (d / "pages").mkdir()
     for p in pg:
-        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False))
+        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
     ch = m.assemble(d / "pages", d / "chapters", d / "report.txt", quiet=True)
     assert [c["chapter"] for c in ch] == [1, 2, 3, 4, 5], [c["chapter"] for c in ch]
     assert [len([v for v in c["verses"] if v["number"]]) for c in ch] == [9, 5, 4, 10, 6]
@@ -197,7 +197,7 @@ real = [
 with tempfile.TemporaryDirectory() as d:
     d = Path(d); (d / "pages").mkdir()
     for p in [toc] + real:
-        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False))
+        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
     (d / "chapters").mkdir(); (d / "chapters" / "chapter-04.json").write_text("{}")   # stale file from an earlier assemble
     ch = m.assemble(d / "pages", d / "chapters", d / "report.txt", quiet=True)
     assert [c["chapter"] for c in ch] == [1, 2, 3, 5], [c["chapter"] for c in ch]
@@ -233,7 +233,7 @@ pg_notes = [
 with tempfile.TemporaryDirectory() as d:
     d = Path(d); (d / "pages").mkdir()
     for p in pg_notes:
-        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False))
+        (d / "pages" / f"p{p['_page']:04d}.json").write_text(json.dumps(p, ensure_ascii=False), encoding="utf-8")
     ch = m.assemble(d / "pages", d / "chapters", d / "report.txt", quiet=True)
     vs = {v["number"]: v for v in ch[0]["verses"]}
     assert "⟦" not in json.dumps(ch, ensure_ascii=False) and "[[" not in json.dumps(ch, ensure_ascii=False)
@@ -255,7 +255,7 @@ with tempfile.TemporaryDirectory() as d:
     assert [(s["title"], s["verseStart"], s["verseEnd"], len(s["shlokaIds"])) for s in doc["sections"]] == [("", 1, 2, 2), ("रसमहिमा", 3, 3, 1), ("अथ पारदपूजा", 4, 5, 2)]
     # a mark whose note is missing is dropped and flagged, not shown empty
     bad = [{"_page": 1, "blocks": [{"kind": "chapter_title", "text": "प्रथमोऽध्यायः", "number": 1}, {"kind": "mula", "text": "एकः[[7]] द्वितीयः ॥", "number": 1}]}]
-    (d / "pages" / "p0001.json").write_text(json.dumps(bad[0], ensure_ascii=False)); (d / "pages" / "p0002.json").unlink()
+    (d / "pages" / "p0001.json").write_text(json.dumps(bad[0], ensure_ascii=False), encoding="utf-8"); (d / "pages" / "p0002.json").unlink()
     ch = m.assemble(d / "pages", d / "chapters2", d / "r2.txt", quiet=True)
     assert "footnote-missing" in ch[0]["verses"][0]["flags"] and not ch[0]["verses"][0].get("notes") and ch[0]["verses"][0]["mula"] == "एकः द्वितीयः ॥"
 print("notes test ok")
@@ -265,7 +265,7 @@ lostp = {"_page": 1, "blocks": [{"kind": "chapter_title", "text": "प्रथ�
                                 {"kind": "mula", "text": "एकः द्वितीयः ॥", "number": 1},
                                 {"kind": "footnote", "text": "१-टिप्पणी", "number": 1}]}
 with tempfile.TemporaryDirectory() as d:
-    d = Path(d); (d / "pages").mkdir(); (d / "pages" / "p0001.json").write_text(json.dumps(lostp, ensure_ascii=False))
+    d = Path(d); (d / "pages").mkdir(); (d / "pages" / "p0001.json").write_text(json.dumps(lostp, ensure_ascii=False), encoding="utf-8")
     m.assemble(d / "pages", d / "chapters", d / "report.txt", quiet=True)
     rep = (d / "report.txt").read_text(encoding="utf-8")
     assert "footnotes not attached: 1 on 1 page(s)" in rep and "p1: footnote(s) 1" in rep, rep
@@ -280,7 +280,7 @@ pg = [{"_page": 1, "blocks": [
     {"kind": "mula", "text": "मूर्च्छितो हरते रोगान् बद्धः खेचरतां व्रजेत् ॥", "number": 3},
     {"kind": "mula", "text": "अर्थ-जो मूर्च्छित हुआ पारद मनुष्यों के समस्त रोगों को दूर करता है और बँधा हुआ आकाश में उड़ना देता है", "number": 3}]}]
 with tempfile.TemporaryDirectory() as d:
-    d = Path(d); (d / "pages").mkdir(); (d / "pages" / "p0001.json").write_text(json.dumps(pg[0], ensure_ascii=False))
+    d = Path(d); (d / "pages").mkdir(); (d / "pages" / "p0001.json").write_text(json.dumps(pg[0], ensure_ascii=False), encoding="utf-8")
     ch = m.assemble(d / "pages", d / "chapters", d / "report.txt", quiet=True)
     v = ch[0]["verses"]
     assert len(v) == 1 and v[0]["tika"].startswith("अर्थ-जो मूर्च्छित") and "missing-tika" not in v[0]["flags"], v

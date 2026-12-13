@@ -40,7 +40,7 @@ function Job({j, onContinue, busy, onAttach}) {
   const complete = total > 0 && done >= total
   const pct = total ? Math.round((done / total) * 100) : null
   const stuck = ['queued', 'downloading'].includes(j.status) && Date.now() - new Date(j.updatedAt || j.requestedAt) > 15 * 60000
-  const canContinue = ['waiting', 'reading', 'error', 'needs-map', 'queued'].includes(j.status)
+  const canContinue = ['waiting', 'reading', 'error', 'needs-map', 'queued', 'ready'].includes(j.status)      // ready: run the dry run again
   const cmt = j.kind === 'commentary'
   return (
     <div className="card">
@@ -50,6 +50,7 @@ function Job({j, onContinue, busy, onAttach}) {
       </div>
       <small className="muted">
         {j.language || ''}{j.code ? ` · code ${j.code}` : ''}{cmt ? ` · commentary on ${j.commentaryTarget || j.code}` : j.inCatalog === false ? ' · not in your Studio list' : ''}
+        {j.sthana ? ` · ${j.sthana}. sthana` : ''}{j.firstPage || j.lastPage ? ` · PDF pages ${j.firstPage || 1}–${j.lastPage || 'end'}` : ''}
         {j.requestedBy ? ` · requested by ${j.requestedBy}` : ''}{j.requestedAt ? ` · ${ago(j.requestedAt)}` : ''}
       </small>
 
@@ -64,6 +65,7 @@ function Job({j, onContinue, busy, onAttach}) {
           <small>
             <b>{j.matched}</b> verses matched{j.alreadyAttached ? ` (${j.alreadyAttached} already had it)` : ''} · <b>{j.skippedCount || 0}</b> could not be matched
             {j.commentaryAuthor ? ` · shown as “${j.commentaryAuthor}”` : ''}
+            {j.byOrder ? ` · ${j.byOrder} of the matches were placed by their order in the chapter (the printed number or text alone was not enough): check a few in Studio` : ''}
           </small>
           {(j.unmatched?.length > 0 || j.missingChapters?.length > 0) && (
             <details><summary><small>Why some verses were skipped</small></summary>
@@ -94,7 +96,7 @@ function Job({j, onContinue, busy, onAttach}) {
         {j.sourceUrl && <a href={j.sourceUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">📄 Open the PDF</button></a>}
         {j.lastRunUrl && <a href={j.lastRunUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">Run log</button></a>}
         {cmt && j.status === 'ready' && j.matched > 0 && <button type="button" disabled={busy === j.slug} onClick={() => onAttach(j.slug)}>{busy === j.slug ? 'Starting…' : 'Attach to Sanity'}</button>}
-        {canContinue && <button type="button" className="alt" disabled={busy === j.slug} onClick={() => onContinue(j.slug)}>{busy === j.slug ? 'Starting…' : 'Run again / continue'}</button>}
+        {canContinue && <button type="button" className="alt" disabled={busy === j.slug} onClick={() => onContinue(j.slug)}>{busy === j.slug ? 'Starting…' : j.status === 'ready' ? 'Check the matches again' : 'Run again / continue'}</button>}
         {j.sourceKind === 'upload' && <small className="muted">uploaded file</small>}
       </p>
     </div>

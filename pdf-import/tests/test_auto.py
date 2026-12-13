@@ -23,7 +23,7 @@ try:
                      {"kind": "mula", "text": "धर्मक्षेत्रे कुरुक्षेत्रे समवेता युयुत्सवः । मामकाः पाण्डवाश्चैव किमकुर्वत सञ्जय ॥", "number": 1},
                      {"kind": "tika", "text": "टीका", "number": 1}]}
     for i in (1, 2):
-        (pages_dir / f"p{i:04d}.json").write_text(json.dumps({**pg, "_page": i} if i == 1 else {"blocks": [], "_page": 2}, ensure_ascii=False))
+        (pages_dir / f"p{i:04d}.json").write_text(json.dumps({**pg, "_page": i} if i == 1 else {"blocks": [], "_page": 2}, ensure_ascii=False), encoding="utf-8")
 
     class Fake(m.Sanity):
         docs, uploads = {}, []

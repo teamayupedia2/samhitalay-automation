@@ -41,6 +41,15 @@ on:
       first_sthana:
         description: "Commentary mode: number of the sthana this PDF starts in (1-6), only used if the printed titles do not show it"
         default: ""
+      sthana:
+        description: "Only when the PDF holds ONE sthana of a bigger book: its number (1 Sutra, 2 Sharira, 3 Nidana, 4 Chikitsa, 5 Kalpa, 6 Uttara). Optional"
+        default: ""
+      first_page:
+        description: "Only a part of the PDF: first page (the number archive.org shows as N/total). Optional"
+        default: ""
+      last_page:
+        description: "Only a part of the PDF: last page. Optional"
+        default: ""
       attach:
         description: "Commentary mode: really write to Sanity (otherwise only a dry run is made)"
         type: boolean
@@ -95,7 +104,7 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Offline tests
-        run: python tests/test_assemble.py && python tests/test_auto.py && python tests/test_commentary.py && python tests/test_slug.py && python tests/test_rename.py
+        run: python tests/test_assemble.py && python tests/test_auto.py && python tests/test_commentary.py && python tests/test_slug.py && python tests/test_rename.py && python tests/test_ranges.py && python tests/test_attach_order.py
 
       - uses: actions/cache/restore@v4
         with:
@@ -113,7 +122,10 @@ jobs:
           BOOK_MODE: ${{ inputs.mode }}
           BOOK_AUTHOR: ${{ inputs.author }}
           BOOK_FIRST_STHANA: ${{ inputs.first_sthana }}
-        run: python pdf_import.py add --name "$BOOK_NAME" --url "$BOOK_URL" --language "$BOOK_LANG" --code "$BOOK_CODE" --mode "$BOOK_MODE" --author "$BOOK_AUTHOR" --first-sthana "$BOOK_FIRST_STHANA"
+          BOOK_STHANA: ${{ inputs.sthana }}
+          BOOK_FIRST_PAGE: ${{ inputs.first_page }}
+          BOOK_LAST_PAGE: ${{ inputs.last_page }}
+        run: python pdf_import.py add --name "$BOOK_NAME" --url "$BOOK_URL" --language "$BOOK_LANG" --code "$BOOK_CODE" --mode "$BOOK_MODE" --author "$BOOK_AUTHOR" --first-sthana "$BOOK_FIRST_STHANA" --sthana "$BOOK_STHANA" --first-page "$BOOK_FIRST_PAGE" --last-page "$BOOK_LAST_PAGE"
 
       - name: Status before
         run: python pdf_import.py status

@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import contextlib
 import unicodedata
 import datetime as dt
 import hashlib
@@ -91,13 +92,16 @@ CHAPTER_WORDS = {"प्रथम": 1, "द्वितीय": 2, "तृती
 # 1. split
 # --------------------------------------------------------------------------------------------
 
-def split_pdf(pdf: Path, pages_dir: Path) -> list[Path]:
-    """Write each page's scan image as-is. Pages without exactly one picture are drawn with PyMuPDF; last resort: a one-page PDF."""
+def split_pdf(pdf: Path, pages_dir: Path, first: int = 1, last: int | None = None) -> list[Path]:
+    """Write each page's scan image as-is (only pages first..last when a range is given: one volume holding several sthanas can be
+    imported as several books, each with its own range; page files keep the page numbers of the whole PDF). Pages without exactly one picture are drawn with PyMuPDF; last resort: a one-page PDF."""
     from pypdf import PdfReader, PdfWriter
     pages_dir.mkdir(parents=True, exist_ok=True)
     reader = PdfReader(str(pdf))
     out = []
     for i, page in enumerate(reader.pages, start=1):
+        if i < (first or 1) or (last and i > last):
+            continue
         stem = pages_dir / f"p{i:04d}"
         existing = [p for p in (stem.with_suffix(".jpg"), stem.with_suffix(".png"), stem.with_suffix(".pdf")) if p.exists()]
         if existing:
@@ -1293,6 +1297,11 @@ def _name_hash(s: str) -> str:
     return hashlib.sha1(unicodedata.normalize("NFC", s.strip()).encode("utf-8")).hexdigest()[:8]
 
 
+def _int_or_none(v) -> int | None:
+    v = str(v or "").strip()
+    return int(v) if v.isdigit() else None
+
+
 def slugify(s: str) -> str:
     """ID of a book. The review site (functions/api/import) must use the same rule."""
     base = re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-") or "book"
@@ -1349,10 +1358,13 @@ def reuse_pages(slug: str, pages_dir: Path) -> int:
     return n
 
 
-def make_book(name: str, url: str, language: str = "Hindi", code: str = "") -> dict:
+def make_book(name: str, url: str, language: str = "Hindi", code: str = "", sthana: int | None = None,
+              first_page: int | None = None, last_page: int | None = None) -> dict:
     """Book settings from just a name: matched against your Studio structure (catalog.json) when possible,
     so chapters land in the right place in the Studio and get the right Sanskrit name."""
     cat = catalog.match(name, code)
+    if code and cat and cat["code"].upper() != code.strip().upper():
+        cat = None            # an explicit code that is not in the catalog = a NEW book: the name must never pick another (e.g. AH) for it
     words = re.findall(r"[A-Za-z]+", name) or ["BOOK"]
     initials = "".join(w[0] for w in words).upper() if len(words) > 1 else words[0][:3].upper()
     if not cat and not code.strip() and _non_latin(name):     # otherwise two such books would overwrite each other's chapters
@@ -1364,8 +1376,16 @@ def make_book(name: str, url: str, language: str = "Hindi", code: str = "") -> d
             "docId": "chapter-" + code + "-{ch:02d}", "shlokaId": initials + ".{ch}.{v}",
             "citation": initials + " {ch}.{v}", "chapterTitle": "Adhyaya {ch}", "writeHeadings": False,
             "inCatalog": bool(cat)}
-    if cat and not cat.get("flat"):
+    if sthana:                    # explicit sthana: ids carry it, so adhyaya 1 of two sthanas never overwrite each other
+        sthana = int(sthana); ini = book["samhitaCode"]
+        book.update(sthana=sthana, sthanaFixed=True, docId=f"chapter-{ini}-S{sthana}-" + "{ch:02d}",
+                    shlokaId=f"{ini}.{sthana}." + "{ch}.{v}", citation=f"{ini} {sthana}." + "{ch}.{v}")
+    elif cat and not cat.get("flat"):
         book["sthana"] = 1        # the Studio lists this book by sthana; imported chapters go to the first one
+    if first_page:
+        book["firstPage"] = int(first_page)
+    if last_page:
+        book["lastPage"] = int(last_page)
     return book
 
 
@@ -1375,29 +1395,32 @@ def _generated_dir() -> Path:
     return d
 
 
-def add_book(name: str, url: str, language: str = "Hindi", code: str = "", mode: str = "", author: str = "", first_sthana: str = "") -> str:
+def add_book(name: str, url: str, language: str = "Hindi", code: str = "", mode: str = "", author: str = "", first_sthana: str = "",
+             sthana: int | None = None, first_page: int | None = None, last_page: int | None = None) -> str:
     slug = slugify(name)
     f = _generated_dir() / f"{slug}.json"
-    book = make_book(name, url, language, code)
+    book = make_book(name, url, language, code, sthana, first_page, last_page)
     if mode == "commentary":
         if not code.strip():
             sys.exit("commentary mode needs --code: the code of the book that already exists in Sanity (e.g. AH)")
         book.update(mode="commentary", samhita=name, samhitaCode=code.strip(), translationAuthor=author.strip() or name,
                     translationLanguage=language or "Sanskrit")
-        if str(first_sthana).strip().isdigit():
-            book["firstSthana"] = int(first_sthana)
+    if str(first_sthana).strip().isdigit():          # which sthana the PDF starts in, if its titles do not say (any import mode)
+        book["firstSthana"] = int(first_sthana)
     if f.is_file():
         old_url = json.loads(f.read_text(encoding="utf-8")).get("url") or ""
         if old_url and url and old_url != url:
             _switch_source(slug, old_url, url)
     f.write_text(json.dumps(book, ensure_ascii=False, indent=2), encoding="utf-8")
     where = f"Studio code {book['samhitaCode']}" + ("" if book["inCatalog"] else " (NOT in structure.ts: it will show under 'Unlisted books')")
-    print(f"added book '{name}' ({slug}) <- {url}; {where}")
+    rng = f"; pages {book.get('firstPage', 1)}-{book.get('lastPage', 'end')}" if (first_page or last_page) else ""
+    print(f"added book '{name}' ({slug}) <- {url}; {where}" + (f"; sthana {book['sthana']}" if sthana else "") + rng)
     return slug
 
 
 def read_links(path: Path = Path("links.txt")):
-    """links.txt lines:  Book name | https://...  [| STUDIO_CODE]   ('#' starts a comment). A bare link works too."""
+    """links.txt lines:  Book name | https://...  [| STUDIO_CODE] [| lang=Sanskrit] [| sthana=2] [| pages=147-300]
+    [| mode=commentary] [| author=Name] [| firststhana=1]   ('#' starts a comment). A bare link works too."""
     if not path.is_file():
         return
     for line in path.read_text(encoding="utf-8").splitlines():
@@ -1406,13 +1429,24 @@ def read_links(path: Path = Path("links.txt")):
             continue
         parts = [x.strip() for x in line.split("|")]
         if len(parts) == 1 and parts[0].startswith("http"):
-            url = parts[0]; name = slugify(url.rstrip("/").split("/")[-1]).replace("-", " ").title(); code = ""
+            url = parts[0]; name = slugify(url.rstrip("/").split("/")[-1]).replace("-", " ").title(); rest = []
         elif len(parts) >= 2:
-            name, url, code = parts[0], parts[1], (parts[2] if len(parts) > 2 else "")
+            name, url, rest = parts[0], parts[1], parts[2:]
         else:
             continue
+        code, extra = "", {}
+        for x in rest:
+            if "=" in x:
+                k, _, v = x.partition("="); extra[k.strip().lower()] = v.strip()
+            elif x and not code:
+                code = x
+        first = last = None
+        if extra.get("pages"):
+            a, _, b = extra["pages"].replace(" ", "").partition("-")
+            first, last = _int_or_none(a), _int_or_none(b)
         if url.startswith("http"):
-            add_book(name, url, code=code)
+            add_book(name, url, extra.get("lang") or extra.get("language") or "Hindi", code, extra.get("mode", ""), extra.get("author", ""),
+                     extra.get("firststhana", ""), _int_or_none(extra.get("sthana")), first, last)
 
 
 def resolve_url(url: str) -> str:
@@ -1595,13 +1629,84 @@ def commentary_key(code: str, author: str, shloka_id: str) -> str:
     return "cm" + hashlib.sha1(f"{code}|{author}|{shloka_id}".encode("utf-8")).hexdigest()[:12]
 
 
+def _align_order(printed: list[dict], stored: list[dict], lo_num: float, lo_free: float) -> dict[int, int]:
+    """printed verse index -> stored verse index, for books whose verse numbers were not read: inside one chapter the printed verses
+    are lined up IN ORDER with the stored ones (best total text similarity; equal verse numbers add a bonus). A pair is accepted when
+    it is sure (near-perfect text, or the same number with a fair text) or when it only has a weak text score but sits between two sure
+    pairs in the same order (a run of up to 6: an OCR slip, not a different verse). A chapter of 3+ verses that lines up 1:1 (same
+    number of verses, all in order, every text at least 50% alike) is accepted whole. Anything else stays unmatched."""
+    n, k = len(stored), len(printed)
+    if not n or not k:
+        return {}
+    cache: dict = {}
+
+    def score(i, j):
+        if (i, j) not in cache:
+            s = _sim(printed[j].get("mula") or "", stored[i].get("mula") or "")
+            same = printed[j].get("number") is not None and printed[j].get("number") == stored[i].get("verseNumber")
+            cache[(i, j)] = (s + (0.15 if same else 0.0), s, same) if (s >= 0.45 or (same and s >= 0.3)) else None
+        return cache[(i, j)]
+
+    band = max(40, abs(n - k) + 25)
+    dp = [[0.0] * (k + 1) for _ in range(n + 1)]
+    for i in range(1, n + 1):
+        centre = i * k / n
+        for j in range(1, k + 1):
+            best = max(dp[i - 1][j], dp[i][j - 1])
+            if abs(j - centre) <= band:
+                sc = score(i - 1, j - 1)
+                if sc:
+                    best = max(best, dp[i - 1][j - 1] + sc[0])
+            dp[i][j] = best
+    pairs: list = []
+    i, j = n, k
+    while i > 0 and j > 0:
+        sc = score(i - 1, j - 1) if abs(j - 1 - i * k / n) <= band else None
+        if sc and abs(dp[i][j] - (dp[i - 1][j - 1] + sc[0])) < 1e-9:
+            _, s, same = sc
+            pairs.append([i - 1, j - 1, s, "sure" if (s >= lo_free or (same and s >= lo_num)) else "weak"])
+            i -= 1; j -= 1
+        elif dp[i][j] == dp[i - 1][j]:
+            i -= 1
+        else:
+            j -= 1
+    pairs.reverse()
+    if n == k and n >= 3 and len(pairs) == n and all(q[0] == q[1] and q[2] >= 0.5 for q in pairs):
+        return {q[1]: q[0] for q in pairs}
+    a = 0
+    while a < len(pairs):                                # blocks of pairs that follow each other in BOTH books
+        e = a
+        while e + 1 < len(pairs) and pairs[e + 1][0] == pairs[e][0] + 1 and pairs[e + 1][1] == pairs[e][1] + 1:
+            e += 1
+        x = a
+        while x <= e:
+            if pairs[x][3] != "weak":
+                x += 1; continue
+            y = x
+            while y + 1 <= e and pairs[y + 1][3] == "weak":
+                y += 1
+            b_sure, a_sure = x > a and pairs[x - 1][3] == "sure", y < e and pairs[y + 1][3] == "sure"
+            b_edge, a_edge = x == a and pairs[x][0] == 0 and pairs[x][1] == 0, y == e and pairs[y][0] == n - 1 and pairs[y][1] == k - 1
+            # between two sure pairs, or between a sure pair and the chapter's own start / end: never between two edges (nothing sure)
+            if y - x + 1 <= 6 and (b_sure or b_edge) and (a_sure or a_edge) and (b_sure or a_sure):
+                for z in range(x, y + 1):
+                    pairs[z][3] = "order"
+            x = y + 1
+        a = e + 1
+    return {p[1]: p[0] for p in pairs if p[3] in ("sure", "order")}
+
+
 def plan_attach(doc: dict, ch: dict, code: str, author: str, lang: str) -> dict:
     """Which verses of Sanity chapter `doc` get which commentary text. Pure function: no writes."""
     lo_num, lo_free = float(BOOK.get("matchMin", 0.55)), max(0.85, float(BOOK.get("matchMin", 0.55)))
     verses = doc.get("verses") or []
     chosen: dict[str, str] = {}                          # verse _key -> commentary text
     skipped: list[str] = []; no_comm = 0
-    for v in ch["verses"]:
+    by_order: dict[int, int] = {}
+    if os.environ.get("PDF_MATCH_BY_ORDER", "on").lower() != "off" and BOOK.get("matchByOrder", True):
+        by_order = _align_order(ch["verses"], verses, lo_num, lo_free)       # for verses the number / near-perfect text cannot place
+    deferred: list[tuple] = []
+    for vi, v in enumerate(ch["verses"]):
         label = f"{ch['chapter']}.{v['number'] if v['number'] is not None else '(unnumbered)'}"
         if not (v.get("tika") or "").strip():
             no_comm += 1; continue
@@ -1617,9 +1722,19 @@ def plan_attach(doc: dict, ch: dict, code: str, author: str, lang: str) -> dict:
                 pick = ranked[0][0]
         if pick is None:
             best = max((sc for _, sc in cands), default=0)
-            skipped.append(f"{label}: the printed verse does not match the stored one (best match {best:.0%})")
+            msg = f"{label}: the printed verse does not match the stored one (best match {best:.0%})"
+            if vi in by_order:
+                deferred.append((v, by_order[vi], msg))
+            else:
+                skipped.append(msg)
             continue
         chosen[pick["_key"]] = (chosen[pick["_key"]] + "\n\n" + v["tika"]) if pick["_key"] in chosen else v["tika"]
+    ordered = 0
+    for v, mi, msg in deferred:                          # placed by order: only on a verse nothing else was attached to
+        if verses[mi]["_key"] in chosen:
+            skipped.append(msg)
+        else:
+            chosen[verses[mi]["_key"]] = v["tika"]; ordered += 1
     ops, same_already = [], 0
     byk = {x["_key"]: x for x in verses}
     for vk, text in chosen.items():
@@ -1628,7 +1743,7 @@ def plan_attach(doc: dict, ch: dict, code: str, author: str, lang: str) -> dict:
         if have and have.get("text") == text:
             same_already += 1; continue
         ops.append({"verseKey": vk, "key": key, "text": text, "exists": bool(have), "hasList": bool(x.get("translations"))})
-    return {"ops": ops, "matched": len(chosen), "already": same_already, "skipped": skipped, "noCommentary": no_comm}
+    return {"ops": ops, "matched": len(chosen), "already": same_already, "skipped": skipped, "noCommentary": no_comm, "byOrder": ordered}
 
 
 def _mutations(doc_id: str, rev: str | None, ops: list[dict], author: str, lang: str) -> list[dict]:
@@ -1657,7 +1772,7 @@ def commentary_step(name: str, pages_dir: Path, out: Path, done: int, total: int
         if not parts:
             report_job(name, "error", kind="commentary", message="No chapters were recognised in this PDF"); return 1
         lines = [f"Commentary '{author}' ({lang}) on {code}: {'WRITING' if commit else 'dry run, nothing written'}"]
-        matched = already = nocomm = towrite = 0; skipped: list[str] = []; wrote_docs = 0; missing_ch: list[str] = []
+        matched = already = nocomm = towrite = by_order = 0; skipped: list[str] = []; wrote_docs = 0; missing_ch: list[str] = []
         for part in parts:
             st = part["sthana"]
             lines.append(f"-- part from pdf p{part['firstPage']}: sthana {st} ({part['how']})")
@@ -1675,10 +1790,10 @@ def commentary_step(name: str, pages_dir: Path, out: Path, done: int, total: int
                     pl = plan_attach(target, ch, code, author, lang)
                     is_pub = target is doc
                     if is_pub:
-                        matched += pl["matched"]; already += pl["already"]; nocomm += pl["noCommentary"]; towrite += len(pl["ops"])
+                        matched += pl["matched"]; already += pl["already"]; nocomm += pl["noCommentary"]; towrite += len(pl["ops"]); by_order += pl.get("byOrder", 0)
                         skipped += [f"sthana {st} ch {x}" for x in pl["skipped"]]
                     lines.append(f"{tag}{'' if is_pub else ' (draft)'}: {pl['matched']} matched, {len(pl['ops'])} to write, {pl['already']} already there, "
-                                 f"{len(pl['skipped'])} skipped")
+                                 f"{len(pl['skipped'])} skipped" + (f", {pl['byOrder']} of the matches by order" if pl.get("byOrder") else ""))
                     lines += [f"    skipped {x}" for x in pl["skipped"]] if is_pub else []
                     if commit and pl["ops"]:
                         (out / "backups").mkdir(parents=True, exist_ok=True)
@@ -1689,7 +1804,7 @@ def commentary_step(name: str, pages_dir: Path, out: Path, done: int, total: int
         row.update(matched=matched, skipped=len(skipped), pushed="attached" if commit else "dry run")
         info = dict(kind="commentary", commentaryAuthor=author, commentaryTarget=code, matched=matched, skippedCount=len(skipped),
                     alreadyAttached=already, unmatched=[x[:140] for x in skipped[:40]], missingChapters=missing_ch[:40],
-                    pagesRead=done, pagesTotal=total)
+                    byOrder=by_order, pagesRead=done, pagesTotal=total)
         if not commit and towrite == 0 and already > 0:      # a scheduled (dry) run after the commentary was attached: nothing left to do
             report_job(name, "attached", message=f"Commentary is attached to {already} verses; nothing new to add. Originals untouched.", **info)
         elif commit:
@@ -1886,6 +2001,102 @@ def write_summary(rows: list[dict], pool: KeyPool | None):
             f.write(text + "\n")
 
 
+# --------------------------------------------------------------------------------------------
+# One PDF that holds the whole book, or several sthanas: the sthanas are found by themselves (the same cut as the commentary mode)
+# and every sthana is saved as its own set of chapters (ids chapter-<CODE>-S<n>-<ch>). Switch off: PDF_AUTO_STHANA=off.
+# A book that was added with an explicit sthana / page range ("sthanaFixed") is never cut again.
+# --------------------------------------------------------------------------------------------
+def _sthana_book_ids(code: str, st: int) -> dict:
+    return dict(sthana=st, docId=f"chapter-{code}-S{st}-" + "{ch:02d}", shlokaId=f"{code}.{st}." + "{ch}.{v}", citation=f"{code} {st}." + "{ch}.{v}")
+
+
+@contextlib.contextmanager
+def _sthana_book(st: int):
+    """BOOK describes ONE sthana while its chapters are built or pushed."""
+    keys = ("sthana", "docId", "shlokaId", "citation")
+    saved = {k: BOOK.get(k) for k in keys}
+    BOOK.update(_sthana_book_ids(BOOK["samhitaCode"], st))
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                BOOK.pop(k, None)
+            else:
+                BOOK[k] = v
+
+
+def _sthana_parts(pages_dir: Path, out: Path) -> list[dict] | None:
+    """The sthana parts of a normal import, or None when the book is imported as before (flat book, commentary mode, pinned sthana,
+    or one part with no printed sign of which sthana it is)."""
+    if BOOK.get("mode") == "commentary" or BOOK.get("sthanaFixed") or not BOOK.get("sthana"):
+        return None
+    if os.environ.get("PDF_AUTO_STHANA", "on").lower() == "off":
+        return None
+    try:
+        parts = split_by_sthana(pages_dir, out / "segments")
+    except Exception as e:
+        print(f"sthana split failed ({str(e)[:100]}); the book is imported as one sthana")
+        return None
+    if not parts or (len(parts) == 1 and parts[0].get("how") != "from the printed titles" and not BOOK.get("firstSthana")):
+        return None
+    return parts
+
+
+def _assemble_sthanas(parts: list[dict], out: Path) -> list[tuple]:
+    """-> [(sthana, chapters_dir, chapters, part)] for the parts in which chapters were found"""
+    built = []
+    for p in parts:
+        st = p["sthana"]
+        with _sthana_book(st):
+            chs = assemble(p["dir"], out / f"chapters_s{st}", p["dir"] / "report.txt", quiet=True)
+        if chs:
+            built.append((st, out / f"chapters_s{st}", chs, p))
+    return built
+
+
+def _multi_sthana_push(name: str, pdf: Path, pages_dir: Path, out: Path, built: list[tuple], done: int, total: int, row: dict,
+                       pool, model: str, mode: str, review: str, redo) -> int:
+    problems = 0
+    allch = [c for _, _, chs, _ in built for c in chs]
+    desc = ", ".join(f"sthana {st}: {len(chs)} chapters from pdf p{p['firstPage']} ({p.get('how', '')})" for st, _, chs, p in built)
+    print(f"[{name}] {len(built)} sthana(s) found: {desc}")
+    row["flagged"] = sum(c["flagged"] for c in allch)
+    report_job(name, "assembling", pagesRead=done, pagesTotal=total, chapters=len(allch), verses=sum(c["verseCount"] for c in allch),
+               flaggedVerses=row["flagged"], message=f"Sthanas found: {desc}")
+    flag_note = f"{len(allch)} chapters in {len(built)} sthana(s), {sum(c['verseCount'] for c in allch)} verses, {row['flagged']} flagged"
+    if not (out / "notified_ocr").exists():
+        notify.send(f"📖 {BOOK['samhita']}: all {total} pages read. {flag_note}." + (f" Review: {review}" if review else ""))
+        (out / "notified_ocr").write_text("1")
+    try:
+        row["info"] = _info_step(name, pdf, pages_dir, out, allch, pool, model, mode)
+    except Exception as e:
+        row["info"] = f"failed: {str(e)[:80]}"; print(f"[{name}] book info failed: {e}")
+    marker = out / "pushed.sha1"
+    digest = hashlib.sha1("".join(f"{st}:{_digest(cdir)}" for st, cdir, _, _ in built).encode()).hexdigest()
+    if mode == "off":
+        print(f"[{name}] AUTO_PUSH=off: chapters are in {out}/chapters_s*, nothing sent to Sanity"); row["pushed"] = "off"
+        return problems
+    if redo:
+        print(f"[{name}] note: re-importing rejected chapters is not done for a book with several sthanas yet; the request stays pending")
+    if marker.exists() and marker.read_text().strip() == f"{mode}:{digest}":
+        print(f"[{name}] already pushed ({mode}), nothing changed"); row["pushed"] = "up to date"
+        report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(allch), pushedMode=mode, message=f"Sthanas: {desc}")
+        return problems
+    try:
+        for st, cdir, _, _ in built:
+            with _sthana_book(st):
+                push(cdir, True, False, mode == "draft", None)
+    except SystemExit as e:
+        print(f"[{name}] push failed: {e}"); row["pushed"] = "failed"; problems += 1
+        report_job(name, "error", message=f"Push to Sanity failed: {str(e)[:150]}")
+    else:
+        marker.write_text(f"{mode}:{digest}"); row["pushed"] = mode
+        report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(allch), pushedMode=mode, message=f"Sthanas: {desc}")
+        notify.send(f"✅ {BOOK['samhita']}: {len(allch)} chapters in {len(built)} sthana(s) sent to Sanity ({mode})." + (f" Review: {review}" if review else ""))
+    return problems
+
+
 def auto(args) -> int:
     mode = os.environ.get("AUTO_PUSH", "draft").lower()
     cap = int(os.environ.get("PDF_MAX_PAGES_PER_RUN", "0"))
@@ -1913,7 +2124,7 @@ def auto(args) -> int:
         print(f"[{name}] {pdf}")
         if not BOOK.get("inCatalog", True):
             print(f"[{name}] note: {BOOK['samhitaCode']} is not in structure.ts; add it there so the Studio and site list it")
-        split_pdf(pdf, pages_dir)
+        split_pdf(pdf, pages_dir, int(BOOK.get("firstPage") or 1), int(BOOK["lastPage"]) if BOOK.get("lastPage") else None)
         reuse_pages(name, pages_dir)
         pull_manual_pages(pages_dir)
         report_job(name, "reading", pagesRead=_counts(name)[0], pagesTotal=_counts(name)[1], message="")
@@ -1943,6 +2154,11 @@ def auto(args) -> int:
         if BOOK.get("mode") == "commentary":                 # attach to chapters that already exist; see commentary_step
             problems += commentary_step(name, pages_dir, out, done, total, row)
             continue
+        sthana_parts = _sthana_parts(pages_dir, out)
+        built = _assemble_sthanas(sthana_parts, out) if sthana_parts else []
+        if built:                                              # a PDF with several sthanas (or one whose sthana is printed in the titles)
+            problems += _multi_sthana_push(name, pdf, pages_dir, out, built, done, total, row, pool, args.model, mode, review, redo)
+            continue
         chapters = assemble(pages_dir, chapters_dir, out / "report.txt")
         if not chapters:
             print(f"[{name}] no chapters could be built from the OCR text (no chapter headings recognised); see report.txt. Other books continue.")
@@ -1964,10 +2180,13 @@ def auto(args) -> int:
         if not (out / "notified_ocr").exists():
             notify.send(f"📖 {BOOK['samhita']}: all {total} pages read. {flag_note}." + (f" Review: {review}" if review else ""))
             (out / "notified_ocr").write_text("1")
-        try:
-            row["info"] = _info_step(name, pdf, pages_dir, out, chapters, pool, args.model, mode)
-        except Exception as e:
-            row["info"] = f"failed: {str(e)[:80]}"; print(f"[{name}] book info failed: {e}")
+        if BOOK.get("sthanaFixed"):                     # one sthana / page range of a bigger book: its counts must not replace the whole book's info
+            row["info"] = "skipped (one part of a bigger book)"
+        else:
+            try:
+                row["info"] = _info_step(name, pdf, pages_dir, out, chapters, pool, args.model, mode)
+            except Exception as e:
+                row["info"] = f"failed: {str(e)[:80]}"; print(f"[{name}] book info failed: {e}")
         marker, digest = out / "pushed.sha1", _digest(chapters_dir)
         if mode == "off":
             print(f"[{name}] AUTO_PUSH=off: chapters are in {chapters_dir}, nothing sent to Sanity"); row["pushed"] = "off"
@@ -2018,6 +2237,9 @@ def main():
     ap.add_argument("--mode", default="", help="add: 'commentary' = attach to the chapters of the book --code that already exist")
     ap.add_argument("--first-sthana", default="", help="add (commentary): sthana this PDF starts in, 1-6, used only if its titles do not show it")
     ap.add_argument("--author", default="", help="add / unmerge: name of the commentary (shown as its author)")
+    ap.add_argument("--sthana", type=_int_or_none, default=None, help="add: sthana number (1..6) when the PDF holds one sthana of a larger book")
+    ap.add_argument("--first-page", type=_int_or_none, default=None, help="add: first PDF page of this book (a range inside a bigger PDF)")
+    ap.add_argument("--last-page", type=_int_or_none, default=None, help="add: last PDF page of this book")
     ap.add_argument("--formats", default="json,md,epub", help="export: json, md, epub")
     ap.add_argument("--a", default="", help="compare: first edition, sanity:CODE or dir:PATH or a book name")
     ap.add_argument("--b", default="", help="compare: second edition")
@@ -2037,7 +2259,7 @@ def main():
     if a.step == "add":
         if not (a.url and a.name):
             sys.exit("add needs --url and --name")
-        add_book(a.name, a.url, a.language, a.code, a.mode, a.author, a.first_sthana); return
+        add_book(a.name, a.url, a.language, a.code, a.mode, a.author, a.first_sthana, a.sthana, a.first_page, a.last_page); return
     if a.step == "unmerge":
         if not (a.code and a.author):
             sys.exit("unmerge needs --code and --author")

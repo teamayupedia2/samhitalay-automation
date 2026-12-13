@@ -30,6 +30,7 @@ function missing(env) {
 }
 
 const clean = (s, max) => String(s || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, max)
+const num = (v, max) => { const n = parseInt(String(v || '').replace(/\D/g, ''), 10); return n > 0 && n <= max ? String(n) : '' }   // '' = not given
 
 
 // same rule as slugify() in pdf_import.py: a name with non-English letters gets a short fingerprint, so books never share an ID
@@ -58,15 +59,17 @@ async function sanityQuery(env, query) {
 }
 
 // the request is recorded first, so it shows in "My imports" even before the GitHub run has started
-async function recordRequest(env, {name, language, code, url, kind, by, mode, author}) {
+async function recordRequest(env, {name, language, code, url, kind, by, mode, author, sthana, firstPage, lastPage}) {
   const slug = await slugify(name), id = `pdfImportJob-${slug}`, now = new Date().toISOString()
   await sanityMutate(env, [
     {createIfNotExists: {_id: id, _type: 'pdfImportJob', name, slug, requestedAt: now}},
     // a new request starts a clean card: numbers of an earlier run must not show up as if they were this one's
     {patch: {id, unset: ['pagesRead', 'pagesTotal', 'chapters', 'verses', 'flaggedVerses', 'matched', 'skippedCount', 'alreadyAttached',
-      'unmatched', 'missingChapters', 'pushedMode', 'lastRunUrl', 'inCatalog', 'kind', 'commentaryAuthor', 'commentaryTarget', 'code']}},
+      'unmatched', 'missingChapters', 'pushedMode', 'lastRunUrl', 'inCatalog', 'kind', 'commentaryAuthor', 'commentaryTarget', 'code',
+      'byOrder', 'sthana', 'firstPage', 'lastPage']}},
     {patch: {id, set: {status: 'queued', message: 'Waiting for the importer to start', book: name, language, sourceUrl: url, sourceKind: kind,
       requestedBy: by || '', requestedAt: now, updatedAt: now, ...(code ? {code} : {}),
+      ...(sthana ? {sthana: Number(sthana)} : {}), ...(firstPage ? {firstPage: Number(firstPage)} : {}), ...(lastPage ? {lastPage: Number(lastPage)} : {}),
       ...(mode === 'commentary' ? {kind: 'commentary', commentaryAuthor: author, commentaryTarget: code} : {})}}},
   ])
 }
@@ -74,7 +77,7 @@ async function recordRequest(env, {name, language, code, url, kind, by, mode, au
 const JOBS_Q = `*[_type == "pdfImportJob" && _id != "pdfImportJob-book"] | order(requestedAt desc)[0...100]{
   _id, name, slug, book, code, language, sourceUrl, sourceKind, status, message, pagesRead, pagesTotal, chapters, verses, flaggedVerses,
   pushedMode, requestedAt, requestedBy, updatedAt, lastRunUrl, inCatalog,
-  kind, commentaryAuthor, commentaryTarget, matched, skippedCount, alreadyAttached, unmatched, missingChapters,
+  kind, commentaryAuthor, commentaryTarget, matched, skippedCount, alreadyAttached, unmatched, missingChapters, byOrder, sthana, firstPage, lastPage,
   "chLive": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && defined(pdfImport) && !(_id in path("drafts.**"))]),
   "chDraft": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && _id in path("drafts.**")]),
   "chUnreviewed": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && pdfImport.reviewStatus == "unreviewed" && !(_id in path("drafts.**"))]),
@@ -126,13 +129,14 @@ export async function onRequest({request, env, data}) {
 
   const ctype = (request.headers.get('content-type') || '').toLowerCase()
   try {
-    let bookUrl = '', name = '', language = '', code = '', mode = '', author = '', firstSthana = ''
+    let bookUrl = '', name = '', language = '', code = '', mode = '', author = '', firstSthana = '', sthana = '', firstPage = '', lastPage = ''
     if (ctype.startsWith('application/pdf')) {
       name = clean(url.searchParams.get('name'), 120)
       language = clean(url.searchParams.get('language'), 40) || 'Hindi'
       code = clean(url.searchParams.get('code'), 40).toUpperCase().replace(/[^A-Z0-9_]/g, '')
       mode = url.searchParams.get('mode') === 'commentary' ? 'commentary' : ''
       author = clean(url.searchParams.get('author'), 120); firstSthana = clean(url.searchParams.get('firstSthana'), 2).replace(/[^1-6]/g, '')
+      sthana = num(url.searchParams.get('sthana'), 6); firstPage = num(url.searchParams.get('firstPage'), 99999); lastPage = num(url.searchParams.get('lastPage'), 99999)
       if (!name) return json({error: 'Give the book a name first.'}, 400)
       const maxMb = Number(env.MAX_PDF_MB || 95)
       const len = Number(request.headers.get('content-length') || 0)
@@ -151,13 +155,17 @@ export async function onRequest({request, env, data}) {
       code = clean(b.code, 40).toUpperCase().replace(/[^A-Z0-9_]/g, '')
       mode = b.mode === 'commentary' ? 'commentary' : ''
       author = clean(b.author, 120); firstSthana = clean(String(b.firstSthana || ''), 2).replace(/[^1-6]/g, '')
+      sthana = num(b.sthana, 6); firstPage = num(b.firstPage, 99999); lastPage = num(b.lastPage, 99999)
       if (!/^https?:\/\//i.test(bookUrl)) return json({error: 'The link must start with http:// or https://'}, 400)
       if (!name) return json({error: 'Give the book a name first.'}, 400)
     }
+    if (firstPage && lastPage && Number(firstPage) > Number(lastPage)) return json({error: 'The first page is after the last page.'}, 400)
     if (mode === 'commentary' && !code) return json({error: 'Choose the book that already exists in Sanity (the one this commentary belongs to).'}, 400)
     const kind = ctype.startsWith('application/pdf') ? 'upload' : 'link'
-    await dispatch(env, {url: bookUrl, name, language, code, ...(mode ? {mode, author: author || name, first_sthana: firstSthana} : {})})
-    await recordRequest(env, {name, language, code, url: bookUrl, kind, by: data.reviewer, mode, author: author || name}).catch(() => {})   // tracking never blocks the import
+    // the part-of-a-PDF inputs are sent only when given, so an older workflow file without them keeps working for normal imports
+    await dispatch(env, {url: bookUrl, name, language, code, ...(mode ? {mode, author: author || name} : {}), ...(firstSthana ? {first_sthana: firstSthana} : {}),
+      ...(sthana ? {sthana} : {}), ...(firstPage ? {first_page: firstPage} : {}), ...(lastPage ? {last_page: lastPage} : {})})
+    await recordRequest(env, {name, language, code, url: bookUrl, kind, by: data.reviewer, mode, author: author || name, sthana, firstPage, lastPage}).catch(() => {})   // tracking never blocks the import
     return json({ok: true, started: name, by: data.reviewer || '', source: bookUrl})
   } catch (e) {
     return json({error: String(e.message || e)}, 500)

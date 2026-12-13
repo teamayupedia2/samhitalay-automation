@@ -3,3 +3,4 @@
 __pycache__
 .pdf_cache
 backups/
+.apply-backup/

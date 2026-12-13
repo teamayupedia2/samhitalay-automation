@@ -95,9 +95,15 @@ def map_sthana(s, table: dict):
 # --------------------------------------------------------------------------------------------
 
 def _promote(pairs: list, n: int, k: int) -> list:
-    """A weak pair (or a run of up to 3) that sits on the SAME diagonal between two sure pairs - verse i+1 follows verse i in both
-    books - is almost certainly right: its poor score is an OCR slip. It becomes status "order" and is written like an auto pair."""
+    """A weak pair (or a run of up to 6) that sits on the SAME diagonal between two sure pairs - verse i+1 follows verse i in both
+    books - is almost certainly right: its poor score is an OCR slip. It becomes status "order" and is written like an auto pair.
+    A chapter of 3+ verses that lines up 1:1 (same number of verses, all in order, every text at least 50% alike) is accepted whole."""
     out = [list(p) for p in pairs]
+    if n == k and n >= 3 and len(out) == n and all(q[0] == q[1] and q[2] >= 0.5 for q in out):
+        for q in out:
+            if q[3] == "weak":
+                q[3] = "order"
+        return [tuple(q) for q in out]
     idx = 0
     while idx < len(out):
         end = idx
@@ -110,9 +116,10 @@ def _promote(pairs: list, n: int, k: int) -> list:
             b = a
             while b + 1 <= end and out[b + 1][3] == "weak":
                 b += 1
-            before = (a > idx and out[a - 1][3] == "auto") or (a == idx and out[a][0] == 0 and out[a][1] == 0)      # chapter start counts as sure
-            after = (b < end and out[b + 1][3] == "auto") or (b == end and out[b][0] == n - 1 and out[b][1] == k - 1)
-            if b - a + 1 <= 3 and before and after:
+            b_sure, a_sure = a > idx and out[a - 1][3] == "auto", b < end and out[b + 1][3] == "auto"
+            b_edge, a_edge = a == idx and out[a][0] == 0 and out[a][1] == 0, b == end and out[b][0] == n - 1 and out[b][1] == k - 1
+            # between two sure pairs, or between a sure pair and the chapter's own start / end: never between two edges (nothing sure)
+            if b - a + 1 <= 6 and (b_sure or b_edge) and (a_sure or a_edge) and (b_sure or a_sure):
                 for x in range(a, b + 1):
                     out[x][3] = "order"
             a = b + 1
