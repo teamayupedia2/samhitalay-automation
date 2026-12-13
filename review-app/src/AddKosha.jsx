@@ -3,7 +3,7 @@ import {useEffect, useState} from 'react'
 // "Add kosha" tab: a scanned dictionary (kosha) on Internet Archive (or any direct PDF link). The Koshalaya jobs on GitHub read it page by page
 // and write DRAFT glossary entries, which are reviewed in the "Glossary" tab. Progress is shown below.
 // API: POST /api/kosha/add, POST /api/kosha/continue, GET /api/kosha/jobs, GET /api/kosha/runs   (functions/api/kosha/[[path]].js)
-const STATUS = {queued: 'Waiting to start', reading: 'Reading pages', drafts_ready: 'Drafts ready to review', error: 'Problem'}
+const STATUS = {queued: 'Waiting to start', reading: 'Reading pages', drafts_ready: 'Drafts ready to review', error: 'Problem', stopped: 'Stopped'}
 const when = (t) => (t ? new Date(t).toLocaleString() : '')
 
 export default function AddKosha({api, post}) {
@@ -35,6 +35,7 @@ export default function AddKosha({api, post}) {
     } catch (x) { setMsg({ok: false, text: x.message}) }
     setBusy(false)
   }
+  const stop = async (slug) => { if (!window.confirm('Stop reading this kosha? The progress and the drafts so far are kept.')) return; try { await post('/api/kosha/stop', {slug}); setTimeout(load, 2000) } catch (x) { setErr(x.message) } }
   const again = async (slug) => { try { await post('/api/kosha/continue', {slug}); setTimeout(load, 3000) } catch (x) { setErr(x.message) } }
 
   return (
@@ -94,7 +95,8 @@ export default function AddKosha({api, post}) {
             <small className="muted">{when(j.updatedAt)}{j.requestedBy ? ` · ${j.requestedBy}` : ''}</small>{' '}
             {j.lastRunUrl && <small><a href={j.lastRunUrl} target="_blank" rel="noreferrer">log</a></small>}{' '}
             {j.url && <small><a href={j.url} target="_blank" rel="noreferrer">open the book</a></small>}{' '}
-            {(j.status === 'reading' || j.status === 'error' || j.status === 'queued') && <button type="button" className="alt" onClick={() => again(j.slug)}>Read more now</button>}
+            {(j.status === 'reading' || j.status === 'error' || j.status === 'queued' || j.status === 'stopped') && <button type="button" className="alt" onClick={() => again(j.slug)}>Read more now</button>}{' '}
+            {(j.status === 'reading' || j.status === 'queued') && <button type="button" className="alt" onClick={() => stop(j.slug)}>Stop</button>}
           </div>
         ))}
         <p style={{marginTop: 12}}><b>Recent runs</b></p>
