@@ -65,7 +65,16 @@ export async function onRequest({request, env, data}) {
         if (e.translations && typeof e.translations === 'object') {
           const tr = {}
           for (const [k, v] of Object.entries(e.translations)) if (LANG_RE.test(k)) { const m = meanings(v); if (m.length) tr[k] = m }
-          if (JSON.stringify(tr) !== JSON.stringify(d.entry?.translations || {})) { set['entry.translations'] = tr; changed = true }
+          if (JSON.stringify(tr) !== JSON.stringify(d.entry?.translations || {})) {
+            set['entry.translations'] = tr
+            if (d.entry?.translations && d.entry?.senses?.length === 1) set['entry.senses[0].translations'] = tr
+            changed = true
+          }
+        }
+        if (Array.isArray(e.vyakhya)) {
+          const norm = (v) => ({text: String(v?.text || '').trim().slice(0, 3000), author: String(v?.author || '').trim().slice(0, 80), source: String(v?.source || '').trim().slice(0, 200)})
+          const vy = e.vyakhya.slice(0, 15).map(norm).filter((v) => v.text)
+          if (JSON.stringify(vy) !== JSON.stringify((d.entry?.vyakhya || []).map(norm))) { set['entry.vyakhya'] = vy; changed = true }
         }
         if (changed) set.editedBy = data.reviewer
       }
