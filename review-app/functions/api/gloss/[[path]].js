@@ -42,10 +42,10 @@ export async function onRequest({request, env, data}) {
     if (request.method === 'GET' && path === '/api/gloss/list') {
       const s = url.searchParams.get('status')
       const status = STATUSES.includes(s) ? s : 'pending'
-      const items = await query(env, `*[_type == "glossaryDraft" && status == $s] | order(timesUsed desc, lemma asc)[0...60]
-        {_id, _rev, kind, lemma, lemmaRoman, entryId, entry, timesUsed, contexts, source, rawText, reviewedBy, reviewedAt, editedBy}`, {s: status})
-      const counts = await query(env, `{"pending": count(*[_type == "glossaryDraft" && status == "pending"]), "approved": count(*[_type == "glossaryDraft" && status == "approved"]),
-        "rejected": count(*[_type == "glossaryDraft" && status == "rejected"]), "exported": count(*[_type == "glossaryDraft" && status == "exported"])}`)
+      const items = await query(env, `*[_type == "glossaryDraft" && hidden != true && status == $s] | order(timesUsed desc, lemma asc)[0...60]
+        {_id, _rev, kind, lemma, lemmaRoman, entryId, entry, timesUsed, contexts, source, rawText, reviewedBy, reviewedAt, editedBy, printed, subject, subOf}`, {s: status})
+      const counts = await query(env, `{"pending": count(*[_type == "glossaryDraft" && hidden != true && status == "pending"]), "approved": count(*[_type == "glossaryDraft" && hidden != true && status == "approved"]),
+        "rejected": count(*[_type == "glossaryDraft" && hidden != true && status == "rejected"]), "exported": count(*[_type == "glossaryDraft" && hidden != true && status == "exported"])}`)
       return json({items, counts})
     }
     if (request.method === 'POST' && path === '/api/gloss/decide') {

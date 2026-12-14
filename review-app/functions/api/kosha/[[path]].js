@@ -52,7 +52,7 @@ export async function onRequest({request, env, data}) {
   try {
     if (request.method === 'GET' && path === '/api/kosha/jobs') {
       const jobs = await query(env, `*[_type == "koshaJob"] | order(requestedAt desc)[0...50]{
-        _id, name, slug, url, status, message, pagesRead, pagesTotal, pdfFirst, pdfLast, draftsNew, draftsAdd, headwords, requestedBy, requestedAt, updatedAt, lastRunUrl,
+        _id, name, slug, url, status, hidden, message, pagesRead, pagesTotal, pdfFirst, pdfLast, draftsNew, draftsAdd, headwords, requestedBy, requestedAt, updatedAt, lastRunUrl,
         "pending": count(*[_type == "glossaryDraft" && kosha == ^.slug && status == "pending"]),
         "approved": count(*[_type == "glossaryDraft" && kosha == ^.slug && status == "approved"]),
         "exported": count(*[_type == "glossaryDraft" && kosha == ^.slug && status == "exported"])}`)
@@ -87,6 +87,14 @@ export async function onRequest({request, env, data}) {
       const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id}', {s: slug})
       if (!d) return json({error: 'Kosha not found'}, 404)
       await mutate(env, [{patch: {id: d._id, set: {status: 'stopped', message: `Stopped by ${data.reviewer || 'a reviewer'}. Press "Read more now" to continue.`, updatedAt: new Date().toISOString()}}}])
+      return json({ok: true})
+    }
+    if (path === '/api/kosha/hide') {
+      const slug = clean(b.slug, 80), hide = b.hidden !== false
+      const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id}', {s: slug})
+      if (!d) return json({error: 'Kosha not found'}, 404)
+      const op = hide ? {set: {hidden: true, hiddenBy: data.reviewer || '', hiddenAt: new Date().toISOString()}} : {unset: ['hidden', 'hiddenBy', 'hiddenAt']}
+      await mutate(env, [{patch: {id: d._id, ...op}}, {patch: {query: '*[_type == "glossaryDraft" && kosha == $k && status != "exported"]', params: {k: slug}, ...op}}])
       return json({ok: true})
     }
     if (path === '/api/kosha/continue') {

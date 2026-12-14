@@ -82,6 +82,13 @@ export async function onRequest({request, env, data}) {
       await dispatch(env, {job: slug})
       return json({ok: true, slug})
     }
+    if (path === '/api/kosha/stop') {
+      const slug = clean(b.slug, 80)
+      const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id}', {s: slug})
+      if (!d) return json({error: 'Kosha not found'}, 404)
+      await mutate(env, [{patch: {id: d._id, set: {status: 'stopped', message: `Stopped by ${data.reviewer || 'a reviewer'}. Press "Read more now" to continue.`, updatedAt: new Date().toISOString()}}}])
+      return json({ok: true})
+    }
     if (path === '/api/kosha/continue') {
       const slug = clean(b.slug, 80)
       const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id, status}', {s: slug})
