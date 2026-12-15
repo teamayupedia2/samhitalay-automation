@@ -76,7 +76,7 @@ function AgentBox({d, editable, onUseFix}) {
   )
 }
 
-function Draft({d, status, onDone, api, post, onFind}) {
+function Draft({d, status, onDone, api, post, onFind, picked, onPick}) {
   const st = status === 'all' ? d.status : status
   const e = d.entry || {}
   const [pos, setPos] = useState(e.pos || 'noun')
@@ -115,7 +115,7 @@ function Draft({d, status, onDone, api, post, onFind}) {
   const dups = d.dups || []
   return (
     <div className="card">
-      <div><b style={{fontSize: '1.3em'}}>{d.lemma}</b> <small>{d.lemmaRoman}</small>{' '}
+      <div>{editable && onPick && <input type="checkbox" style={{width: 'auto', margin: '0 8px 0 0', transform: 'scale(1.3)'}} checked={!!picked} onChange={() => onPick(d._id)} title="Select" />}<b style={{fontSize: '1.3em'}}>{d.lemma}</b> <small>{d.lemmaRoman}</small>{' '}
         <small>{d.kind === 'add' ? '· adds to an existing term' : '· new term'}{d.timesUsed ? ` · used ${d.timesUsed}×` : ''}{d.source && d.source !== 'auto-draft' ? ` · ${d.source}` : ''}
           {status === 'all' ? ` · ${d.status}` : ''}{d.crossRef ? ` · meanings from ${d.crossRef}` : ''}</small></div>
       {dups.length > 0 && (
@@ -182,14 +182,50 @@ export default function GlossaryReview({api, post}) {
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  const [kosha, setKosha] = useState('')
+  const [kind, setKind] = useState('')
+  const [pos, setPos] = useState('')
+  const [limit, setLimit] = useState(60)
+  const [facets, setFacets] = useState([])
+  const [sel, setSel] = useState(() => new Set())
   const shown = q ? 'all' : status
+  const filterQs = `${kosha ? `&kosha=${encodeURIComponent(kosha)}` : ''}${kind ? `&kind=${kind}` : ''}${pos ? `&pos=${pos}` : ''}`
   const load = () => {
     setData(null); setErr('')
-    api(`/api/gloss/list?status=${shown}${q ? `&q=${encodeURIComponent(q)}` : ''}${!q && status === 'pending' && agent ? `&agent=${agent}` : ''}`).then(setData).catch((x) => setErr(x.message))
+    setSel(new Set())
+    api(`/api/gloss/list?status=${shown}&limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}${!q && status === 'pending' && agent ? `&agent=${agent}` : ''}${filterQs}`).then(setData).catch((x) => setErr(x.message))
   }
-  useEffect(load, [status, agent, q])
+  useEffect(load, [status, agent, q, kosha, kind, pos, limit])
+  useEffect(() => { api('/api/gloss/facets').then((r) => setFacets(r.koshas || [])).catch(() => {}) }, [])
+  const pick = (id) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
+  const items = data ? data.items : []
+  const pendingView = shown === 'pending'
+  const allIds = items.map((x) => x._id)
+  const koshaName = (k) => (facets.find((f) => f.kosha === k) || {}).source || k
+  const bulkIds = async (to) => {
+    const ids = [...sel]
+    if (!ids.length) return
+    if (!window.confirm(`${to === 'approve' ? 'Approve' : 'Reject'} ${ids.length} selected drafts?\nThey are taken as shown (meanings you typed in a box but did not approve are not saved). “Back to To review” undoes each.`)) return
+    setBusy(true); setMsg('')
+    try { const r = await post('/api/gloss/bulk', {action: 'decide-ids', to, ids}); setMsg(`${r.done} ${to === 'approve' ? 'approved' : 'rejected'}.`); load() } catch (x) { setMsg(x.message) }
+    setBusy(false)
+  }
+  const bulkFilter = async (to) => {
+    const n = data?.total || 0
+    if (!window.confirm(`${to === 'approve' ? 'Approve' : 'Reject'} ALL ${n} drafts of this list (every page, not only the ones shown)?\nFilters now: ${[kosha && koshaName(kosha), kind, pos, agent].filter(Boolean).join(', ') || 'none'}.`)) return
+    setBusy(true); setMsg('')
+    try {
+      let total = 0, left = 1
+      while (left > 0) {
+        const r = await post('/api/gloss/bulk', {action: 'decide-filter', to, filter: {kosha, kind, pos, agent, q}}); total += r.done; left = r.done ? r.remaining : 0
+        setMsg(`${total} ${to === 'approve' ? 'approved' : 'rejected'}${left ? `, ${left} to go…` : '.'}`)
+      }
+      load()
+    } catch (x) { setMsg(x.message) }
+    setBusy(false)
+  }
   useEffect(() => { api('/api/gloss/agent-stats').then(setStats).catch(() => {}) }, [])
-  const done = (id) => { if (q) load(); else setData((d) => d && {items: d.items.filter((x) => x._id !== id), counts: d.counts}) }
+  const done = (id) => { setSel((s) => { const n = new Set(s); n.delete(id); return n }); if (q) load(); else setData((d) => d && {...d, items: d.items.filter((x) => x._id !== id), total: Math.max((d.total || 1) - 1, 0)}) }
   const find = (word) => { setQInput(word); setQ(word); window.scrollTo({top: 0}) }
   const bulk = async () => {
     const n = data?.counts?.agentOk || 0
@@ -209,6 +245,29 @@ export default function GlossaryReview({api, post}) {
           <button className="alt" onClick={() => setQ(qInput.trim())}>Find</button>
           {q && <> <button className="alt" onClick={() => { setQ(''); setQInput('') }}>Clear “{q}”</button></>}
         </div>
+        <div style={{marginTop: 8}}>
+          <small>Book</small>{' '}
+          <select value={kosha} onChange={(x) => setKosha(x.target.value)}>
+            <option value="">All books</option>
+            {facets.map((f) => <option key={f.kosha} value={f.kosha}>{f.source || f.kosha} ({f.pending} to review)</option>)}
+          </select>{' '}
+          <select value={kind} onChange={(x) => setKind(x.target.value)}><option value="">New + additions</option><option value="new">New terms only</option><option value="add">Additions to existing terms only</option></select>{' '}
+          <select value={pos} onChange={(x) => setPos(x.target.value)}><option value="">Any part of speech</option>{POS.map((p) => <option key={p}>{p}</option>)}</select>{' '}
+          <select value={limit} onChange={(x) => setLimit(Number(x.target.value))}>{[60, 100, 200].map((n) => <option key={n} value={n}>{n} per page</option>)}</select>
+          {(kosha || kind || pos) && <> <button className="alt" onClick={() => { setKosha(''); setKind(''); setPos('') }}>Clear filters</button></>}
+        </div>
+        {pendingView && data && items.length > 0 && (
+          <div style={{marginTop: 8, padding: '6px 8px', background: '#faf6ee', borderRadius: 6}}>
+            <label style={{display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer'}}>
+              <input type="checkbox" style={{width: 'auto', margin: 0}} checked={sel.size > 0 && sel.size === allIds.length} onChange={(x) => setSel(x.target.checked ? new Set(allIds) : new Set())} /> <small>Select all {allIds.length} shown</small>
+            </label>{' '}
+            <button disabled={busy || !sel.size} onClick={() => bulkIds('approve')}>✔ Approve selected ({sel.size})</button>{' '}
+            <button className="alt" disabled={busy || !sel.size} onClick={() => bulkIds('reject')}>✖ Reject selected ({sel.size})</button>{' '}
+            <button className="alt" disabled={busy} onClick={() => bulkFilter('approve')}>Approve all {data.total} in this list</button>{' '}
+            <button className="alt" disabled={busy} onClick={() => bulkFilter('reject')}>Reject all {data.total} in this list</button>
+            {msg && <small> {msg}</small>}
+          </div>
+        )}
         {!q && status === 'pending' && c && (c.agentOk + c.agentCheck) > 0 && (
           <div style={{marginTop: 8}}>
             {AGENT_TABS.map(([k, label]) => {
@@ -216,7 +275,7 @@ export default function GlossaryReview({api, post}) {
               return <button key={k} className={'tab' + (agent === k ? ' on' : '')} onClick={() => setAgent(k)}>{label} ({n})</button>
             })}
             {c.agentOk > 0 && <> <button disabled={busy} onClick={bulk}>✔ Approve the agent-OK ones (up to 50)</button></>}
-            {msg && <small> {msg}</small>}
+            {!pendingView || !items.length ? msg && <small> {msg}</small> : null}
           </div>
         )}
         {stats && stats.checked > 0 && (
@@ -229,7 +288,8 @@ export default function GlossaryReview({api, post}) {
       {err && <div className="card">{err}</div>}
       {!data && !err && <div className="card">Loading…</div>}
       {data && !data.items.length && <div className="card">{q ? `No draft starts with “${q}”.` : 'Nothing here.'}</div>}
-      {data && data.items.map((d) => <Draft key={d._id + d._rev} d={d} status={shown} onDone={done} api={api} post={post} onFind={find} />)}
+      {data && items.map((d) => <Draft key={d._id + d._rev} d={d} status={shown} onDone={done} api={api} post={post} onFind={find} picked={sel.has(d._id)} onPick={pick} />)}
+      {data && data.total > data.offset + items.length && <div className="card"><small>Showing the first {items.length} of {data.total}. Approve or reject some, or choose “200 per page”; the list refills as you go.</small></div>}
     </main>
   )
 }

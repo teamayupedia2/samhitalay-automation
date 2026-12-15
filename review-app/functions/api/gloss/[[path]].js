@@ -5,6 +5,9 @@
 //        -> {items, counts}   (60 drafts, most used first; each item has `dups` = other drafts of the same word)
 //   GET  /api/gloss/lookup?lemma=<word>      -> {lemma, glossary: [...], drafts: [...]}   what a "see <word>" points to
 //   POST /api/gloss/decide  JSON {id, action: approve|reject|reopen, entry?: {pos, linga, translations}, crossRef?, reason?}
+//   GET  /api/gloss/facets                   -> koshas that have visible drafts, with counts per status
+//   GET  /api/gloss/list also takes kosha=<slug>|_none, kind=new|add, pos=<part of speech>, limit<=200, offset
+//   POST /api/gloss/bulk    JSON {action: 'decide-ids', to: approve|reject|reopen, ids: [...]}  or  {action: 'decide-filter', to, filter: {kosha, kind, pos, agent, q}}
 //   POST /api/gloss/bulk    JSON {action: 'approve-agent-ok', limit?}    approves the drafts the review agent found right (a human clicks once)
 //   GET  /api/gloss/agent-stats              -> how often the agent and the human reviewers agreed
 //
@@ -51,6 +54,30 @@ function meaningsOf(x) {
   return out
 }
 
+// the filters of the list, shared by the list and by "approve/reject everything that matches"
+function filterConds(sp, status, q) {
+  const conds = ['_type == "glossaryDraft"', 'hidden != true']          // drafts of a kosha with "Hide drafts" ticked never show here
+  const params = {}
+  if (status !== 'all') { conds.push('status == $s'); params.s = status }
+  if (q) { conds.push('lemma >= $a && lemma < $b'); params.a = q; params.b = q + '\uffff' }
+  const agent = sp.get('agent')
+  if (agent === 'ok') conds.push('agent.verdict == "ok"')
+  else if (agent === 'check') conds.push('agent.verdict in ["check", "fix", "reject"]')
+  else if (agent === 'none') conds.push('!defined(agent.verdict)')
+  const kosha = String(sp.get('kosha') || '').slice(0, 120)
+  if (kosha === '_none') conds.push('!defined(kosha)')
+  else if (kosha) { conds.push('kosha == $k'); params.k = kosha }
+  const kind = sp.get('kind')
+  if (kind === 'new' || kind === 'add') { conds.push(kind === 'add' ? 'kind == "add"' : 'kind != "add"') }
+  const pos = sp.get('pos')
+  if (pos && POS.includes(pos)) { conds.push('entry.pos == $pos'); params.pos = pos }
+  return {conds, params}
+}
+const chunk = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o }
+const decideSet = (to, who, now, reason) => to === 'approved' ? {status: 'approved', reviewedBy: who, reviewedAt: now, approvedVia: 'bulk-select'}
+  : to === 'rejected' ? {status: 'rejected', reviewedBy: who, reviewedAt: now, ...(reason ? {rejectReason: String(reason).slice(0, 80)} : {})}
+  : {status: 'pending', reviewedBy: who, reviewedAt: now, autoDecided: false}
+
 export async function onRequest({request, env, data}) {
   const miss = ['KOSHALAYA_PROJECT_ID', 'KOSHALAYA_TOKEN'].filter((k) => !env[k])
   if (miss.length) return json({error: `Setup problem: ${miss.join(', ')} not set in Cloudflare Pages (see GLOSSARY-AI.md).`}, 500)
@@ -63,23 +90,21 @@ export async function onRequest({request, env, data}) {
       const status = s === 'all' || STATUSES.includes(s) ? s : 'pending'
       const q = dev(url.searchParams.get('q'))
       const agent = url.searchParams.get('agent')
-      const conds = ['_type == "glossaryDraft"']
-      const params = {}
-      if (status !== 'all') { conds.push('status == $s'); params.s = status }
-      if (q) { conds.push('lemma >= $a && lemma < $b'); params.a = q; params.b = q + '\uffff' }          // words that start with what was typed
-      if (agent === 'ok') conds.push('agent.verdict == "ok"')
-      else if (agent === 'check') conds.push('agent.verdict in ["check", "fix", "reject"]')
-      else if (agent === 'none') conds.push('!defined(agent.verdict)')
-      const items = await query(env, `*[${conds.join(' && ')}] | order(timesUsed desc, lemma asc)[0...60]{${FIELDS}}`, params)
+      const {conds, params} = filterConds(url.searchParams, status, q)
+      const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit'), 10) || 60, 20), 200)
+      const offset = Math.max(parseInt(url.searchParams.get('offset'), 10) || 0, 0)
+      const total = await query(env, `count(*[${conds.join(' && ')}])`, params)
+      const items = await query(env, `*[${conds.join(' && ')}] | order(timesUsed desc, lemma asc)[${offset}...${offset + limit}]{${FIELDS}}`, params)
       const lemmas = [...new Set(items.map((x) => x.lemma).filter(Boolean))]
-      const same = lemmas.length ? await query(env, '*[_type == "glossaryDraft" && lemma in $l]{_id, lemma, status, source}', {l: lemmas}) : []
+      const same = lemmas.length ? await query(env, '*[_type == "glossaryDraft" && hidden != true && lemma in $l]{_id, lemma, status, source}', {l: lemmas}) : []
       for (const it of items) it.dups = same.filter((x) => x.lemma === it.lemma && x._id !== it._id)
-      const P = '_type == "glossaryDraft" && status == "pending"'
-      const counts = await query(env, `{"pending": count(*[${P}]), "approved": count(*[_type == "glossaryDraft" && status == "approved"]),
-        "rejected": count(*[_type == "glossaryDraft" && status == "rejected"]), "exported": count(*[_type == "glossaryDraft" && status == "exported"]),
+      const H = '_type == "glossaryDraft" && hidden != true'
+      const P = `${H} && status == "pending"`
+      const counts = await query(env, `{"pending": count(*[${P}]), "approved": count(*[${H} && status == "approved"]),
+        "rejected": count(*[${H} && status == "rejected"]), "exported": count(*[${H} && status == "exported"]),
         "agentOk": count(*[${P} && agent.verdict == "ok"]), "agentCheck": count(*[${P} && agent.verdict in ["check", "fix", "reject"]]),
         "agentNone": count(*[${P} && !defined(agent.verdict)])}`)
-      return json({items, counts})
+      return json({items, counts, total, offset, limit})
     }
 
     if (request.method === 'GET' && path === '/api/gloss/lookup') {
@@ -89,7 +114,7 @@ export async function onRequest({request, env, data}) {
       const pages = await query(env, `*[_type == "glossaryPage" && !(_id in path("drafts.**"))]{"e": entries[lemma in $l]{entryId, lemma, pos, grammar, linga, translations, "senses": senses[]{translations}}}`, {l: v}).catch(() => [])
       const glossary = []
       for (const p of pages || []) for (const e of p.e || []) glossary.push({entryId: e.entryId, lemma: e.lemma, pos: e.pos || '', linga: e.linga || e.grammar?.linga || '', translations: meaningsOf(e)})
-      const drafts = (await query(env, '*[_type == "glossaryDraft" && lemma in $l]{_id, status, kind, source, lemma, entry}', {l: v})).map((d) => ({
+      const drafts = (await query(env, '*[_type == "glossaryDraft" && hidden != true && lemma in $l]{_id, status, kind, source, lemma, entry}', {l: v})).map((d) => ({
         _id: d._id, status: d.status, kind: d.kind, source: d.source || '', lemma: d.lemma, pos: d.entry?.pos || '', linga: d.entry?.linga || '', translations: meaningsOf(d.entry),
       }))
       return json({lemma, glossary, drafts})
@@ -127,8 +152,38 @@ export async function onRequest({request, env, data}) {
       return json({ok: true})
     }
 
+    if (request.method === 'GET' && path === '/api/gloss/facets') {          // which koshas / sources have visible drafts (hidden ones are left out)
+      const rows = await query(env, '*[_type == "glossaryDraft" && hidden != true]{kosha, source, status}')
+      const m = new Map()
+      for (const r of rows) {
+        const key = r.kosha || '_none'
+        const o = m.get(key) || {kosha: key, source: r.source || '', pending: 0, approved: 0, rejected: 0, exported: 0}
+        if (r.status in o) o[r.status]++
+        m.set(key, o)
+      }
+      return json({koshas: [...m.values()].sort((a, b) => b.pending - a.pending)})
+    }
+
     if (request.method === 'POST' && path === '/api/gloss/bulk') {
       const b = await request.json().catch(() => ({}))
+      const to = {approve: 'approved', reject: 'rejected', reopen: 'pending'}[b.to]
+      if (b.action === 'decide-ids' && to) {                                   // the ticked cards
+        const ids = (Array.isArray(b.ids) ? b.ids : []).filter((x) => ID_RE.test(x || '')).slice(0, 200)
+        const rows = ids.length ? await query(env, '*[_id in $ids && _type == "glossaryDraft" && status != "exported"]{_id, _rev}', {ids}) : []
+        const now = new Date().toISOString()
+        for (const part of chunk(rows, 100)) await mutate(env, part.map((r) => ({patch: {id: r._id, ifRevisionID: r._rev, set: decideSet(to, data.reviewer, now, b.reason || 'bulk'), ...(to === 'pending' ? {unset: ['approvedVia', 'rejectReason']} : {})}})))
+        return json({ok: true, done: rows.length})
+      }
+      if (b.action === 'decide-filter' && (to === 'approved' || to === 'rejected')) {   // everything the filters match (To review only), 200 per call
+        const f = b.filter || {}
+        const sp = new URLSearchParams({kosha: f.kosha || '', kind: f.kind || '', pos: f.pos || '', agent: f.agent || ''})
+        const {conds, params} = filterConds(sp, 'pending', dev(f.q))
+        const rows = await query(env, `*[${conds.join(' && ')}][0...200]{_id, _rev}`, params)
+        const now = new Date().toISOString()
+        for (const part of chunk(rows, 100)) await mutate(env, part.map((r) => ({patch: {id: r._id, ifRevisionID: r._rev, set: decideSet(to, data.reviewer, now, 'bulk')}})))
+        const remaining = await query(env, `count(*[${conds.join(' && ')}])`, params)
+        return json({ok: true, done: rows.length, remaining})
+      }
       if (b.action !== 'approve-agent-ok') return json({error: 'Bad action'}, 400)
       const limit = Math.min(Math.max(parseInt(b.limit, 10) || 25, 1), 50)
       const rows = await query(env, `*[_type == "glossaryDraft" && status == "pending" && agent.verdict == "ok" && agent.confidence >= $c && agent.audit != true][0...${limit}]{_id, _rev}`, {c: minConf})
