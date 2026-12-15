@@ -97,6 +97,20 @@ export async function onRequest({request, env, data}) {
       await mutate(env, [{patch: {id: d._id, ...op}}, {patch: {query: '*[_type == "glossaryDraft" && kosha == $k && status != "exported"]', params: {k: slug}, ...op}}])
       return json({ok: true})
     }
+    if (path === '/api/kosha/remove') {
+      const slug = clean(b.slug, 80)
+      const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id, status}', {s: slug})
+      if (!d) return json({error: 'Kosha not found'}, 404)
+      if (d.status === 'reading' || d.status === 'queued') return json({error: 'Press Stop first, wait until it shows Stopped, then remove it.'}, 409)
+      const kept = await query(env, 'count(*[_type == "glossaryDraft" && kosha == $k && status in ["approved", "exported"]])', {k: slug})
+      if (kept > 0) return json({error: `${kept} drafts of this book are approved or exported, so it is not removed. Reject or reopen them first.`}, 409)
+      await mutate(env, [
+        {delete: {query: '*[_type == "glossaryDraft" && kosha == $k && status != "exported"]', params: {k: slug}}},
+        {delete: {query: '*[_type == "koshaPage" && kosha == $k]', params: {k: slug}}},
+        {delete: {id: d._id}},
+      ])
+      return json({ok: true})
+    }
     if (path === '/api/kosha/continue') {
       const slug = clean(b.slug, 80)
       const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id, status}', {s: slug})

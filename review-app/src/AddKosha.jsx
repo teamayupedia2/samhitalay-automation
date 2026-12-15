@@ -38,6 +38,10 @@ export default function AddKosha({api, post}) {
   }
   const stop = async (slug) => { if (!window.confirm('Stop reading this kosha? The progress and the drafts so far are kept.')) return; try { await post('/api/kosha/stop', {slug}); setTimeout(load, 2000) } catch (x) { setErr(x.message) } }
   const hide = async (slug, hidden) => { try { await post('/api/kosha/hide', {slug, hidden}); setTimeout(load, 1500) } catch (x) { setErr(x.message) } }
+  const remove = async (slug, name) => {
+    if (!window.confirm(`Remove “${name}” completely?\nIts drafts that are not approved/exported and its saved page readings are deleted. This cannot be undone.`)) return
+    try { await post('/api/kosha/remove', {slug}); setTimeout(load, 1500) } catch (x) { setErr(x.message) }
+  }
   const again = async (slug) => { try { await post('/api/kosha/continue', {slug}); setTimeout(load, 3000) } catch (x) { setErr(x.message) } }
 
   return (
@@ -103,6 +107,7 @@ export default function AddKosha({api, post}) {
             </label>{j.hidden && <small className="muted"> drafts hidden: not in Glossary, not exported </small>}
             {(j.status === 'reading' || j.status === 'error' || j.status === 'queued' || j.status === 'stopped') && <button type="button" className="alt" onClick={() => again(j.slug)}>Read more now</button>}{' '}
             {(j.status === 'reading' || j.status === 'queued') && <button type="button" className="alt" onClick={() => stop(j.slug)}>Stop</button>}
+            {(j.status === 'stopped' || j.status === 'error' || j.status === 'drafts_ready') && <button type="button" className="alt" onClick={() => remove(j.slug, j.name)}>Remove book</button>}
           </div>
         ))}
         <p style={{marginTop: 12}}><b>Recent runs</b></p>

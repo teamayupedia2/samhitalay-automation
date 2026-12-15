@@ -52,7 +52,7 @@ export async function onRequest({request, env, data}) {
   try {
     if (request.method === 'GET' && path === '/api/kosha/jobs') {
       const jobs = await query(env, `*[_type == "koshaJob"] | order(requestedAt desc)[0...50]{
-        _id, name, slug, url, status, hidden, message, pagesRead, pagesTotal, pdfFirst, pdfLast, draftsNew, draftsAdd, headwords, requestedBy, requestedAt, updatedAt, lastRunUrl,
+        _id, name, slug, url, status, hidden, message, pagesRead, pagesTotal, skippedPages, pdfFirst, pdfLast, draftsNew, draftsAdd, headwords, requestedBy, requestedAt, updatedAt, lastRunUrl,
         "pending": count(*[_type == "glossaryDraft" && kosha == ^.slug && status == "pending"]),
         "approved": count(*[_type == "glossaryDraft" && kosha == ^.slug && status == "approved"]),
         "exported": count(*[_type == "glossaryDraft" && kosha == ^.slug && status == "exported"])}`)
