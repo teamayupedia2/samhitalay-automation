@@ -5,6 +5,7 @@ import {useEffect, useState} from 'react'
 // API: POST /api/kosha/add, POST /api/kosha/continue, GET /api/kosha/jobs, GET /api/kosha/runs   (functions/api/kosha/[[path]].js)
 const STATUS = {queued: 'Waiting to start', reading: 'Reading pages', drafts_ready: 'Drafts ready to review', error: 'Problem', stopped: 'Stopped'}
 const when = (t) => (t ? new Date(t).toLocaleString() : '')
+const leafLink = (url, n) => { const m = String(url || '').match(/archive\.org\/(?:details|download)\/([^/?#]+)/); return m ? `https://archive.org/details/${m[1]}/page/n${Number(n) - 1}/mode/1up` : '' }
 
 export default function AddKosha({api, post}) {
   const [f, setF] = useState({name: '', url: '', first: '', last: '', workCode: '', layout: '', langAbbr: '', refAbbr: ''})
@@ -93,6 +94,7 @@ export default function AddKosha({api, post}) {
               {j.pending || j.approved || j.exported ? ` · drafts: ${j.pending} to review, ${j.approved} approved, ${j.exported} exported` : ''}
             </small><br />
             {j.message && <small className="muted">{j.message}</small>}<br />
+            {(j.skippedPages || []).length > 0 && <><small className="muted">Pages the AI could not read: {(j.skippedPages || []).map((n, i) => <span key={n}>{i ? ', ' : ''}{leafLink(j.url, n) ? <a href={leafLink(j.url, n)} target="_blank" rel="noreferrer">{n}</a> : n}</span>)}</small><br /></>}
             <small className="muted">{when(j.updatedAt)}{j.requestedBy ? ` · ${j.requestedBy}` : ''}</small>{' '}
             {j.lastRunUrl && <small><a href={j.lastRunUrl} target="_blank" rel="noreferrer">log</a></small>}{' '}
             {j.url && <small><a href={j.url} target="_blank" rel="noreferrer">open the book</a></small>}{' '}

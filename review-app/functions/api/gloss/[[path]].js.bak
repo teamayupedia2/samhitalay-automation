@@ -1,9 +1,13 @@
 // Glossary draft review API (Cloudflare Pages Function). Lives next to api/[[path]].js, which hands /api/gloss/* to it.
 // Sign-in is enforced by functions/_middleware.js (data.reviewer = signed-in name).
 //
-//   GET  /api/gloss/list?status=pending|approved|rejected|exported   -> {items, counts}   (60 drafts, most used first)
-//   POST /api/gloss/decide  JSON {id, action: approve|reject|reopen, entry?: {pos, linga, translations}}
+//   GET  /api/gloss/list?status=pending|approved|rejected|exported&q=&kosha=&kind=new|add&sort=used|az|new&offset=0
+//                                                                   -> {items (60), counts (per status, same filters), koshas}
+//   GET  /api/gloss/ids?status=...&q=&kosha=&kind=                  -> {ids}  (up to 5000, for "select all matching")
+//   POST /api/gloss/decide  JSON {id, action: approve|reject|reopen, lemma?, entry?: {pos, linga, translations, vyakhya}}
+//   POST /api/gloss/bulk    JSON {ids: [...up to 100], action: approve|reject|reopen}   (drafts as they are stored; nothing is edited)
 //
+// Drafts of a kosha that is switched to "Hide drafts" are never listed or counted (also when the importer wrote them later).
 // The drafts are `glossaryDraft` documents in the KOSHALAYA Sanity project (written by job/glossary_ai_daily.py and
 // pdf-import/kosha_pages.py). Variables (Cloudflare Pages > Settings > Variables and secrets):
 //   KOSHALAYA_PROJECT_ID (Text), KOSHALAYA_TOKEN (Secret, an Editor token of the Koshalaya project), optional KOSHALAYA_DATASET.
@@ -14,6 +18,8 @@ const LINGA = ['masculine', 'feminine', 'neuter', 'any']
 const LANG_RE = /^[a-z]{2,3}$/
 const ID_RE = /^gdraft-[a-f0-9]{16}$/
 const STATUSES = ['pending', 'approved', 'rejected', 'exported']
+const PAGE = 60
+const HIDDEN = `hidden != true && !(kosha in *[_type == "koshaJob" && hidden == true].slug)`
 
 const base = (env) => `https://${env.KOSHALAYA_PROJECT_ID}.api.sanity.io/v2024-01-01/data`
 const ds = (env) => env.KOSHALAYA_DATASET || 'production'
@@ -33,43 +39,99 @@ async function mutate(env, mutations) {
 
 const meanings = (v) => (Array.isArray(v) ? v : []).map((x) => String(x).replace(/\s+/g, ' ').trim().slice(0, 90)).filter(Boolean).slice(0, 8)
 
+// search / kosha / kind filter shared by list, counts and ids
+function filters(url) {
+  let q = (url.searchParams.get('q') || '').replace(/\s+/g, ' ').trim().slice(0, 80)
+  const toks = q.split(' ').map((t) => t.replace(/[*?"\\]/g, '')).filter(Boolean).slice(0, 5)
+  if (!toks.length) q = ''
+  const kind = ['new', 'add'].includes(url.searchParams.get('kind')) ? url.searchParams.get('kind') : ''
+  const kosha = (url.searchParams.get('kosha') || '').slice(0, 100)
+  const cond = `${HIDDEN} && ($kind == "" || kind == $kind) && ($kosha == "" || kosha == $kosha) && ($q == "" || string::startsWith(lemma, $q)
+    || lemma match $pat || lemmaRoman match $pat || printed match $pat || rawText[].text match $pat || entry.translations.en match $pat)`
+  return {cond, params: {q, kind, kosha, pat: toks.map((t) => `${t}*`)}}
+}
+const ORDER = {az: 'lemma asc', new: 'createdAt desc'}
+
 export async function onRequest({request, env, data}) {
   const miss = ['KOSHALAYA_PROJECT_ID', 'KOSHALAYA_TOKEN'].filter((k) => !env[k])
   if (miss.length) return json({error: `Setup problem: ${miss.join(', ')} not set in Cloudflare Pages (see GLOSSARY-AI.md).`}, 500)
   const url = new URL(request.url)
   const path = url.pathname.replace(/\/+$/, '')
   try {
-    if (request.method === 'GET' && path === '/api/gloss/list') {
+    if (request.method === 'GET' && (path === '/api/gloss/list' || path === '/api/gloss/ids')) {
       const s = url.searchParams.get('status')
       const status = STATUSES.includes(s) ? s : 'pending'
-      const items = await query(env, `*[_type == "glossaryDraft" && hidden != true && status == $s] | order(timesUsed desc, lemma asc)[0...60]
-        {_id, _rev, kind, lemma, lemmaRoman, entryId, entry, timesUsed, contexts, source, rawText, reviewedBy, reviewedAt, editedBy, printed, subject, subOf}`, {s: status})
-      const counts = await query(env, `{"pending": count(*[_type == "glossaryDraft" && hidden != true && status == "pending"]), "approved": count(*[_type == "glossaryDraft" && hidden != true && status == "approved"]),
-        "rejected": count(*[_type == "glossaryDraft" && hidden != true && status == "rejected"]), "exported": count(*[_type == "glossaryDraft" && hidden != true && status == "exported"])}`)
-      return json({items, counts})
+      const f = filters(url)
+      const order = ORDER[url.searchParams.get('sort')] || 'timesUsed desc, lemma asc'
+      if (path === '/api/gloss/ids') {
+        const ids = await query(env, `*[_type == "glossaryDraft" && status == $s && ${f.cond}] | order(${order})[0...5000]._id`, {...f.params, s: status})
+        return json({ids})
+      }
+      const from = Math.max(0, parseInt(url.searchParams.get('offset'), 10) || 0)
+      const items = await query(env, `*[_type == "glossaryDraft" && status == $s && ${f.cond}] | order(${order})[$from...$to]
+        {_id, _rev, kind, lemma, lemmaOriginal, lemmaRoman, entryId, entry, timesUsed, contexts, source, kosha, rawText, reviewedBy, reviewedAt, editedBy, printed, subject, subOf}`,
+      {...f.params, s: status, from, to: from + PAGE})
+      const c = (st) => `count(*[_type == "glossaryDraft" && status == "${st}" && ${f.cond}])`
+      const counts = await query(env, `{"pending": ${c('pending')}, "approved": ${c('approved')}, "rejected": ${c('rejected')}, "exported": ${c('exported')}}`, f.params)
+      const koshas = await query(env, '*[_type == "koshaJob" && hidden != true]{slug, name} | order(name asc)')
+      return json({items, counts, koshas})
+    }
+    if (request.method === 'POST' && path === '/api/gloss/bulk') {
+      const b = await request.json().catch(() => ({}))
+      const status = {approve: 'approved', reject: 'rejected', reopen: 'pending'}[b.action]
+      if (!status) return json({error: 'Bad action'}, 400)
+      const ids = (Array.isArray(b.ids) ? b.ids : []).filter((x) => ID_RE.test(x)).slice(0, 100)
+      if (!ids.length) return json({error: 'No drafts selected'}, 400)
+      const rows = await query(env, '*[_id in $ids && status != "exported"]{_id}', {ids})
+      const set = {status, reviewedBy: data.reviewer, reviewedAt: new Date().toISOString()}
+      if (rows.length) await mutate(env, rows.map((r) => ({patch: {id: r._id, set}})))
+      return json({ok: true, changed: rows.length})
     }
     if (request.method === 'POST' && path === '/api/gloss/decide') {
       const b = await request.json().catch(() => ({}))
       if (!ID_RE.test(b.id || '')) return json({error: 'Bad id'}, 400)
       const status = {approve: 'approved', reject: 'rejected', reopen: 'pending'}[b.action]
       if (!status) return json({error: 'Bad action'}, 400)
-      const d = await query(env, '*[_id == $id][0]{_id, _rev, status, entry}', {id: b.id})
+      const d = await query(env, '*[_id == $id][0]{_id, _rev, status, entry, lemma, lemmaOriginal, kind}', {id: b.id})
       if (!d) return json({error: 'Draft not found'}, 404)
       if (d.status === 'exported') return json({error: 'Already exported; it cannot be changed here.'}, 409)
       const set = {status, reviewedBy: data.reviewer, reviewedAt: new Date().toISOString()}
+      const unset = []
       const e = b.entry
+      let changed = false
+      if (b.lemma !== undefined && status === 'approved') {
+        const nl = String(b.lemma).normalize('NFC').replace(/\s+/g, ' ').trim()
+        if (nl && nl !== d.lemma) {
+          if (nl.length > 40 || !/[\u0900-\u097F]/.test(nl)) return json({error: 'The term must be written in Devanagari, at most 40 characters.'}, 400)
+          set.lemma = nl
+          if (!d.lemmaOriginal) set.lemmaOriginal = d.lemma
+          unset.push('lemmaRoman')
+          if (d.kind === 'add') { set.kind = 'new'; unset.push('entryId') }   // a renamed "adds to an existing term" draft becomes a new term
+          changed = true
+        }
+      }
       if (e && typeof e === 'object' && status === 'approved') {
-        let changed = false
         if (e.pos !== undefined && POS.includes(e.pos) && e.pos !== d.entry?.pos) { set['entry.pos'] = e.pos; changed = true }
         if (e.linga !== undefined && (e.linga === '' || LINGA.includes(e.linga)) && (e.linga || '') !== (d.entry?.linga || '')) { set['entry.linga'] = e.linga; changed = true }
         if (e.translations && typeof e.translations === 'object') {
           const tr = {}
           for (const [k, v] of Object.entries(e.translations)) if (LANG_RE.test(k)) { const m = meanings(v); if (m.length) tr[k] = m }
-          if (JSON.stringify(tr) !== JSON.stringify(d.entry?.translations || {})) { set['entry.translations'] = tr; changed = true }
+          if (JSON.stringify(tr) !== JSON.stringify(d.entry?.translations || {})) {
+            set['entry.translations'] = tr
+            if (d.entry?.translations && d.entry?.senses?.length === 1) set['entry.senses[0].translations'] = tr
+            changed = true
+          }
         }
-        if (changed) set.editedBy = data.reviewer
+        if (Array.isArray(e.vyakhya)) {
+          const norm = (v) => ({text: String(v?.text || '').trim().slice(0, 3000), author: String(v?.author || '').trim().slice(0, 80), source: String(v?.source || '').trim().slice(0, 200)})
+          const vy = e.vyakhya.slice(0, 15).map(norm).filter((v) => v.text)
+          if (JSON.stringify(vy) !== JSON.stringify((d.entry?.vyakhya || []).map(norm))) { set['entry.vyakhya'] = vy; changed = true }
+        }
       }
-      await mutate(env, [{patch: {id: d._id, ifRevisionID: d._rev, set}}])
+      if (changed) set.editedBy = data.reviewer
+      const patch = {id: d._id, ifRevisionID: d._rev, set}
+      if (unset.length) patch.unset = unset
+      await mutate(env, [{patch}])
       return json({ok: true})
     }
   } catch (err) {

@@ -1,41 +1,57 @@
 import {useEffect, useState} from 'react'
 
 // "Glossary" tab: drafts for Koshalaya written by the daily glossary job and the kosha import.
-// A reviewer checks the meanings, can change part of speech / gender / meanings, then Approve or Reject.
-// Approved drafts are exported (Actions > "Glossary drafts" > mode export) as a patch for sanskrit_glossary.py.
-// Data: GET /api/gloss/list, POST /api/gloss/decide  (functions/api/gloss/[[path]].js)
+// A reviewer checks the term and the meanings, can change them, then Approve or Reject - one by one, or many at once.
+// Search / kosha / kind / sort filters, "Load more", select (all on the page, or everything that matches) + bulk Approve / Reject.
+// Approved drafts are exported (Actions > "Glossary" > mode export) as a patch for sanskrit_glossary.py.
+// Data: GET /api/gloss/list, GET /api/gloss/ids, POST /api/gloss/decide, POST /api/gloss/bulk  (functions/api/gloss/[[path]].js)
 const POS = ['noun', 'pronoun', 'adjective', 'numeral', 'verb', 'participle', 'indeclinable', 'upasarga', 'nipata', 'dhatu', 'compound', 'prefix', 'suffix', 'other']
 const LINGA = ['', 'masculine', 'feminine', 'neuter', 'any']
-const LANG = {en: 'English', hi: 'Hindi', mr: 'Marathi', gu: 'Gujarati', ta: 'Tamil', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', bn: 'Bengali', la: 'Latin', sa: 'Sanskrit'}
+const LANG = {en: 'English', hi: 'Hindi', mr: 'Marathi', gu: 'Gujarati', ta: 'Tamil', te: 'Telugu', kn: 'Kannada', ml: 'Malayalam', bn: 'Bengali', la: 'Latin', sa: 'Sanskrit', si: 'Sinhala', pi: 'Pali', pa: 'Punjabi', or: 'Odia', ne: 'Nepali', ur: 'Urdu', as: 'Assamese', sd: 'Sindhi', bo: 'Tibetan', fa: 'Persian', ar: 'Arabic', de: 'German', fr: 'French'}
 const TABS = [['pending', 'To review'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['exported', 'Exported']]
+const PAGE = 60
 
 const join = (a) => (Array.isArray(a) ? a.join(', ') : '')
 const split = (s) => String(s || '').split(/[,;]/).map((x) => x.trim()).filter(Boolean)
 
-function Draft({d, status, onDone, api, post}) {
+function Draft({d, status, onDone, post, selected, onToggle}) {
   const e = d.entry || {}
+  const [lemma, setLemma] = useState(d.lemma || '')
   const [pos, setPos] = useState(e.pos || 'noun')
   const [linga, setLinga] = useState(e.linga || '')
   const langs = [...new Set([...Object.keys(e.translations || {}), 'en', 'hi', 'mr'])]
-  const [tr, setTr] = useState(Object.fromEntries(langs.map((k) => [k, join((e.translations || {})[k])])))
+  const initTr = Object.fromEntries(langs.map((k) => [k, join((e.translations || {})[k])]))
+  const [tr, setTr] = useState(initTr)
   const [busy, setBusy] = useState(false)
-  const [vy, setVy] = useState((e.vyakhya || []).map((v) => ({text: v.text || '', author: v.author || '', source: v.source || ''})))
+  const [nl, setNl] = useState('')
+  const initVy = (e.vyakhya || []).map((v) => ({text: v.text || '', author: v.author || '', source: v.source || ''}))
+  const [vy, setVy] = useState(initVy)
   const [err, setErr] = useState('')
   const [raw, setRaw] = useState(false)
+  const editable = status === 'pending'
+  const dirty = editable && (lemma.trim() !== (d.lemma || '') || pos !== (e.pos || 'noun') || linga !== (e.linga || '') || JSON.stringify(tr) !== JSON.stringify(initTr) || JSON.stringify(vy) !== JSON.stringify(initVy))
+  useEffect(() => { if (dirty && selected) onToggle(d._id, false) }, [dirty, selected])   // a card with typed changes is approved with its own button
   const decide = async (action) => {
     setBusy(true); setErr('')
     try {
       const entry = action === 'approve' && status === 'pending'
         ? {pos, linga, vyakhya: vy, translations: Object.fromEntries(Object.entries(tr).map(([k, v]) => [k, split(v)]).filter(([, v]) => v.length))} : undefined
-      await post('/api/gloss/decide', {id: d._id, action, entry})
+      await post('/api/gloss/decide', {id: d._id, action, entry, lemma: action === 'approve' && status === 'pending' && lemma.trim() !== d.lemma ? lemma.trim() : undefined})
       onDone(d._id)
     } catch (x) { setErr(x.message); setBusy(false) }
   }
-  const editable = status === 'pending'
   return (
-    <div className="card">
-      <div><b style={{fontSize: '1.3em'}}>{d.lemma}</b> <small>{d.lemmaRoman}</small>{' '}
-        <small>{d.kind === 'add' ? '· adds to an existing term' : '· new term'}{d.timesUsed ? ` · used ${d.timesUsed}×` : ''}{d.source && d.source !== 'auto-draft' ? ` · ${d.source}` : ''}</small></div>
+    <div className="card" style={selected ? {outline: '2px solid #7b3f12'} : undefined}>
+      <div>
+        <input type="checkbox" checked={!!selected} disabled={dirty} onChange={(x) => onToggle(d._id, x.target.checked)}
+          title={dirty ? 'You changed this card: approve it with its own button' : 'Select'} style={{marginRight: 8, width: 18, height: 18, verticalAlign: 'middle'}} />
+        {editable
+          ? <input value={lemma} onChange={(x) => setLemma(x.target.value)} style={{fontSize: '1.3em', fontWeight: 'bold', width: 280, maxWidth: '70%'}} title="Edit the term" />
+          : <b style={{fontSize: '1.3em'}}>{d.lemma}</b>}{' '}
+        <small>{d.lemmaRoman}</small>{' '}
+        <small>{d.kind === 'add' ? '· adds to an existing term' : '· new term'}{d.timesUsed ? ` · used ${d.timesUsed}×` : ''}{d.source && d.source !== 'auto-draft' ? ` · ${d.source}` : ''}</small>
+        {(d.lemmaOriginal || (editable && lemma.trim() !== d.lemma)) && <div><small className="muted">term was: {d.lemmaOriginal || d.lemma}{editable && d.kind === 'add' && lemma.trim() !== d.lemma ? ' · renaming makes this a NEW term (it no longer adds to the existing one)' : ''}</small></div>}
+      </div>
       {(d.printed || d.subject || d.subOf) && <div><small className="muted">printed: <b>{d.printed || ''}</b>{d.subOf ? ` · under ${d.subOf}` : ''}{d.subject ? ` · ${d.subject}` : ''}</small></div>}
       {(d.contexts || []).map((c, i) => <div key={i}><small>{c.cite}: {c.text}</small></div>)}
       <div style={{margin: '8px 0'}}>
@@ -72,10 +88,14 @@ function Draft({d, status, onDone, api, post}) {
           {raw && d.rawText.map((r, i) => <div key={i}><small>p. {r.page}: {r.text}</small></div>)}</div>
       )}
       <div style={{margin: '8px 0'}}>
-        {editable && langs.map((k) => (
+        {editable && Object.keys(tr).map((k) => (
           <div key={k}><small>{LANG[k] || k}</small>{' '}
             <input style={{width: '70%'}} value={tr[k] ?? ''} onChange={(x) => setTr({...tr, [k]: x.target.value})} placeholder="meanings, comma separated" /></div>
         ))}
+        {editable && (
+          <div><input style={{width: 150}} value={nl} onChange={(x) => setNl(x.target.value)} placeholder="+ language code, e.g. si" />{' '}
+            <button type="button" className="alt" onClick={() => { const c = nl.trim().toLowerCase(); if (/^[a-z]{2,3}$/.test(c) && !(c in tr)) setTr({...tr, [c]: ''}); setNl('') }}>add language</button></div>
+        )}
       </div>
       {err && <div className="tag-no">{err}</div>}
       <div>
@@ -89,21 +109,87 @@ function Draft({d, status, onDone, api, post}) {
 
 export default function GlossaryReview({api, post}) {
   const [status, setStatus] = useState('pending')
+  const [qIn, setQIn] = useState('')
+  const [q, setQ] = useState('')
+  const [kosha, setKosha] = useState('')
+  const [kind, setKind] = useState('')
+  const [sort, setSort] = useState('used')
   const [data, setData] = useState(null)
   const [err, setErr] = useState('')
-  const load = (s) => { setData(null); setErr(''); api(`/api/gloss/list?status=${s}`).then(setData).catch((x) => setErr(x.message)) }
-  useEffect(() => { load(status) }, [status])
-  const done = (id) => setData((d) => d && {items: d.items.filter((x) => x._id !== id), counts: d.counts})
+  const [sel, setSel] = useState(() => new Set())
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState('')
+
+  useEffect(() => { const t = setTimeout(() => setQ(qIn.trim()), 400); return () => clearTimeout(t) }, [qIn])
+  const qs = (extra = {}) => new URLSearchParams({status, q, kosha, kind, sort, ...extra}).toString()
+  const load = (more) => {
+    if (!more) { setData(null); setSel(new Set()) }
+    setErr('')
+    const off = more && data ? data.items.length : 0
+    api(`/api/gloss/list?${qs({offset: off})}`).then((r) => setData(more && data ? {...r, items: [...data.items, ...r.items]} : r)).catch((x) => setErr(x.message))
+  }
+  useEffect(() => { load(false) }, [status, q, kosha, kind, sort])
+
+  const done = (id) => { setSel((s) => { const n = new Set(s); n.delete(id); return n }); setData((d) => d && {...d, items: d.items.filter((x) => x._id !== id)}) }
+  const toggle = (id, on) => setSel((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n })
+  const items = data?.items || []
+  const total = data?.counts ? data.counts[status] : 0
+  const allOnPage = items.length > 0 && items.every((x) => sel.has(x._id))
+  const selectPage = (on) => setSel(on ? new Set([...sel, ...items.map((x) => x._id)]) : new Set())
+  const selectAll = async () => {
+    setBusy(true); setErr('')
+    try { const r = await api(`/api/gloss/ids?${qs()}`); setSel(new Set(r.ids)); setMsg(`${r.ids.length} selected (every draft that matches the filters)`) } catch (x) { setErr(x.message) }
+    setBusy(false)
+  }
+  const bulk = async (action) => {
+    const ids = [...sel]
+    if (!ids.length) return
+    const label = {approve: 'Approve', reject: 'Reject', reopen: 'Move back to “To review”'}[action]
+    if (!window.confirm(`${label} ${ids.length} draft${ids.length > 1 ? 's' : ''}?\n\nThey are taken as the AI wrote them. Changes you typed in a card and did not approve are not included.`)) return
+    setBusy(true); setErr('')
+    try {
+      for (let i = 0; i < ids.length; i += 100) await post('/api/gloss/bulk', {ids: ids.slice(i, i + 100), action})
+      setMsg(`${ids.length} draft${ids.length > 1 ? 's' : ''}: done`)
+      load(false)
+    } catch (x) { setErr(x.message) }
+    setBusy(false)
+  }
+
   return (
     <main className="one">
       <div className="card"><b>Glossary drafts for Koshalaya</b><br />
-        <small>Written automatically from the words your verses use and from scanned koshas. Check the meanings, then approve. Approved drafts become a patch file for the glossary (Actions &gt; “Glossary drafts” &gt; export).</small><br />
+        <small>Written automatically from the words your verses use and from scanned koshas. Check the term and the meanings, then approve. Approved drafts become a patch file for the glossary (GitHub Actions &gt; “Glossary” &gt; mode export).</small><br />
         {TABS.map(([k, label]) => <button key={k} className={'tab' + (status === k ? ' on' : '')} onClick={() => setStatus(k)}>{label}{data?.counts ? ` (${data.counts[k]})` : ''}</button>)}
+        <div style={{marginTop: 8, display: 'flex', gap: 8, flexWrap: 'wrap'}}>
+          <input style={{flex: '1 1 220px'}} value={qIn} onChange={(x) => setQIn(x.target.value)} placeholder="Search: term, meaning, printed text…" />
+          <select value={kosha} onChange={(x) => setKosha(x.target.value)}>
+            <option value="">All koshas / sources</option>
+            {(data?.koshas || []).map((k) => <option key={k.slug} value={k.slug}>{k.name}</option>)}
+          </select>
+          <select value={kind} onChange={(x) => setKind(x.target.value)}>
+            <option value="">New + adds</option><option value="new">New terms only</option><option value="add">Adds to existing only</option>
+          </select>
+          <select value={sort} onChange={(x) => setSort(x.target.value)}>
+            <option value="used">Most used first</option><option value="az">A–Z</option><option value="new">Newest first</option>
+          </select>
+        </div>
       </div>
+      {items.length > 0 && (
+        <div className="card" style={{position: 'sticky', top: 0, zIndex: 5, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap'}}>
+          <label><input type="checkbox" checked={allOnPage} onChange={(x) => selectPage(x.target.checked)} /> Select all on this page ({items.length})</label>
+          {total > items.length && <button type="button" className="alt" disabled={busy} onClick={selectAll}>Select all {total} that match</button>}
+          <b>{sel.size} selected</b>
+          {sel.size > 0 && status === 'pending' && <><button disabled={busy} onClick={() => bulk('approve')}>✔ Approve selected</button><button className="alt" disabled={busy} onClick={() => bulk('reject')}>✖ Reject selected</button></>}
+          {sel.size > 0 && status !== 'pending' && status !== 'exported' && <button className="alt" disabled={busy} onClick={() => bulk('reopen')}>Back to “To review”</button>}
+          {sel.size > 0 && <button type="button" className="alt" onClick={() => setSel(new Set())}>Clear</button>}
+          {msg && <small className="muted">{msg}</small>}
+        </div>
+      )}
       {err && <div className="card">{err}</div>}
       {!data && !err && <div className="card">Loading…</div>}
-      {data && !data.items.length && <div className="card">Nothing here.</div>}
-      {data && data.items.map((d) => <Draft key={d._id} d={d} status={status} onDone={done} api={api} post={post} />)}
+      {data && !items.length && <div className="card">Nothing here{q || kosha || kind ? ' for these filters' : ''}.</div>}
+      {items.map((d) => <Draft key={d._id} d={d} status={status} onDone={done} post={post} selected={sel.has(d._id)} onToggle={toggle} />)}
+      {data && items.length > 0 && items.length < total && <div className="card"><button className="alt" onClick={() => load(true)}>Load more ({items.length} of {total} shown)</button></div>}
     </main>
   )
 }

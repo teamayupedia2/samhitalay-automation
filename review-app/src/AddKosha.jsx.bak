@@ -36,6 +36,7 @@ export default function AddKosha({api, post}) {
     setBusy(false)
   }
   const stop = async (slug) => { if (!window.confirm('Stop reading this kosha? The progress and the drafts so far are kept.')) return; try { await post('/api/kosha/stop', {slug}); setTimeout(load, 2000) } catch (x) { setErr(x.message) } }
+  const hide = async (slug, hidden) => { try { await post('/api/kosha/hide', {slug, hidden}); setTimeout(load, 1500) } catch (x) { setErr(x.message) } }
   const again = async (slug) => { try { await post('/api/kosha/continue', {slug}); setTimeout(load, 3000) } catch (x) { setErr(x.message) } }
 
   return (
@@ -95,6 +96,9 @@ export default function AddKosha({api, post}) {
             <small className="muted">{when(j.updatedAt)}{j.requestedBy ? ` · ${j.requestedBy}` : ''}</small>{' '}
             {j.lastRunUrl && <small><a href={j.lastRunUrl} target="_blank" rel="noreferrer">log</a></small>}{' '}
             {j.url && <small><a href={j.url} target="_blank" rel="noreferrer">open the book</a></small>}{' '}
+            <label style={{display: 'inline-flex', alignItems: 'center', gap: 4, margin: '0 6px', cursor: 'pointer'}} title="Hidden drafts are not shown in the Glossary tab and are not exported. Nothing is deleted; switch off to get them back.">
+              <input type="checkbox" style={{width: 'auto', margin: 0}} checked={!!j.hidden} onChange={(e) => hide(j.slug, e.target.checked)} /><small>Hide drafts</small>
+            </label>{j.hidden && <small className="muted"> drafts hidden: not in Glossary, not exported </small>}
             {(j.status === 'reading' || j.status === 'error' || j.status === 'queued' || j.status === 'stopped') && <button type="button" className="alt" onClick={() => again(j.slug)}>Read more now</button>}{' '}
             {(j.status === 'reading' || j.status === 'queued') && <button type="button" className="alt" onClick={() => stop(j.slug)}>Stop</button>}
           </div>
