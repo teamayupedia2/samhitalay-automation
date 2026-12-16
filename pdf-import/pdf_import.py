@@ -210,6 +210,24 @@ NO_TIKA_NOTE = ("IMPORTANT: this book has NO commentary and NO translation. Neve
                 "without a closing number. The name of a formula or section stays a \"section_heading\".")
 
 
+LABEL_NOTES = {
+    "hindi": ("IMPORTANT: after a verse this book prints its Hindi translation and an explanation introduced by a label word such as "
+              "\"वक्तव्य\", \"व्याख्या\" or \"अर्थ\". These label words are NOT section headings and NOT mula: keep each label as the "
+              "FIRST word of its tika text (for example \"वक्तव्य- ...\") and keep the translation and the explanation of one verse "
+              "together as tika. Never turn Hindi text into mula or section_heading."),
+    "sanskrit": ("IMPORTANT: after a verse (or a group of verses) this book prints a Sanskrit commentary in smaller type, often starting "
+                 "with the words of the verse and \"इत्यादि\". It is tika even when it has no verse number. If two commentaries follow "
+                 "one another, keep their names (for example \"शशिलेखा\") inside the tika text."),
+}
+
+
+def label_note() -> str:
+    """Extra OCR instruction for COMMENTARY books (mode commentary) in Hindi or Sanskrit; empty for every other book."""
+    if BOOK.get("mode") != "commentary" or no_commentary():
+        return ""
+    return LABEL_NOTES.get(str(BOOK.get("translationLanguage") or "").strip().lower(), "")
+
+
 def _schema():
     from typing import Literal, Optional
     from pydantic import BaseModel
@@ -477,7 +495,7 @@ def ocr_page(pool: KeyPool, model: str, src: Path, dst: Path, retries: int = 6, 
         raw, mime = clean_image(raw), "image/jpeg"
     part = types.Part.from_bytes(data=raw, mime_type=mime)
     cfg = types.GenerateContentConfig(temperature=0, response_mime_type="application/json", response_schema=_schema())
-    prompt = PROMPT.replace("__BOOK__", BOOK["samhita"]) + (("\n\n" + NO_TIKA_NOTE) if no_commentary() else "") + (("\n\n" + extra) if extra else "")
+    prompt = PROMPT.replace("__BOOK__", BOOK["samhita"]) + (("\n\n" + NO_TIKA_NOTE) if no_commentary() else "") + (("\n\n" + label_note()) if label_note() else "") + (("\n\n" + extra) if extra else "")
     try:
         resp = pool.generate(model, [part, prompt], cfg, retries=retries)
         data = json.loads(resp.text)
