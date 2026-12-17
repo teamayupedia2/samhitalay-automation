@@ -1,0 +1,6 @@
+{
+ "files": [
+  "review-app/functions/api/gloss/[[path]].js",
+  "review-app/src/GlossaryReview.jsx"
+ ]
+}

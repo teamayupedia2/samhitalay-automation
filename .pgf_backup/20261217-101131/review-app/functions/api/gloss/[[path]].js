@@ -1,0 +1,215 @@
+// Glossary draft review API (Cloudflare Pages Function). Lives next to api/[[path]].js, which hands /api/gloss/* to it.
+// Sign-in is enforced by functions/_middleware.js (data.reviewer = signed-in name).
+//
+//   GET  /api/gloss/list?status=pending|approved|rejected|exported|all&q=<word start>&agent=ok|check|none
+//        -> {items, counts}   (60 drafts, most used first; each item has `dups` = other drafts of the same word)
+//   GET  /api/gloss/lookup?lemma=<word>      -> {lemma, glossary: [...], drafts: [...]}   what a "see <word>" points to
+//   POST /api/gloss/decide  JSON {id, action: approve|reject|reopen, entry?: {pos, linga, translations}, crossRef?, reason?}
+//   GET  /api/gloss/facets                   -> koshas that have visible drafts, with counts per status
+//   GET  /api/gloss/list also takes kosha=<slug>|_none, kind=new|add, pos=<part of speech>, limit<=200, offset
+//   POST /api/gloss/bulk    JSON {action: 'decide-ids', to: approve|reject|reopen, ids: [...]}  or  {action: 'decide-filter', to, filter: {kosha, kind, pos, agent, q}}
+//   POST /api/gloss/bulk    JSON {action: 'approve-agent-ok', limit?}    approves the drafts the review agent found right (a human clicks once)
+//   GET  /api/gloss/agent-stats              -> how often the agent and the human reviewers agreed
+//
+// The drafts are `glossaryDraft` documents in the KOSHALAYA Sanity project (written by job/glossary_ai_daily.py and
+// job/kosha_pages.py; the `agent` field is written by job/review_agent.py). Variables (Cloudflare Pages > Settings > Variables and secrets):
+//   KOSHALAYA_PROJECT_ID (Text), KOSHALAYA_TOKEN (Secret, an Editor token of the Koshalaya project), optional KOSHALAYA_DATASET,
+//   optional GLOSS_AGENT_MIN (default 0.9: the confidence an "agent OK" draft needs for the bulk approve).
+import {json} from '../../../lib/session.js'
+
+const POS = ['noun', 'pronoun', 'adjective', 'numeral', 'verb', 'participle', 'indeclinable', 'upasarga', 'nipata', 'dhatu', 'compound', 'prefix', 'suffix', 'other']
+const LINGA = ['masculine', 'feminine', 'neuter', 'any']
+const LANG_RE = /^[a-z]{2,3}$/
+const ID_RE = /^gdraft-[a-f0-9]{16}$/
+const STATUSES = ['pending', 'approved', 'rejected', 'exported']
+const FIELDS = '_id, _rev, status, kind, lemma, lemmaRoman, entryId, entry, timesUsed, contexts, source, kosha, rawText, reviewedBy, reviewedAt, editedBy, agent, crossRef, autoDecided, approvedVia'
+
+const base = (env) => `https://${env.KOSHALAYA_PROJECT_ID}.api.sanity.io/v2024-01-01/data`
+const ds = (env) => env.KOSHALAYA_DATASET || 'production'
+const auth = (env) => ({Authorization: `Bearer ${env.KOSHALAYA_TOKEN}`, 'Content-Type': 'application/json'})
+
+async function query(env, q, params = {}) {
+  const r = await fetch(`${base(env)}/query/${ds(env)}`, {method: 'POST', headers: auth(env), body: JSON.stringify({query: q, params})})
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error?.description || j.message || `Sanity ${r.status}`)
+  return j.result
+}
+async function mutate(env, mutations) {
+  const r = await fetch(`${base(env)}/mutate/${ds(env)}`, {method: 'POST', headers: auth(env), body: JSON.stringify({mutations})})
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok) throw new Error(j.error?.description || j.message || `Sanity ${r.status}`)
+}
+
+const meanings = (v) => (Array.isArray(v) ? v : []).map((x) => String(x).replace(/\s+/g, ' ').trim().slice(0, 90)).filter(Boolean).slice(0, 8)
+const dev = (s) => (String(s || '').match(/[\u0900-\u0963]/g) || []).join('')            // the stored lemmas hold these letters only
+const variants = (l) => { const x = dev(l); const out = x ? [x] : []; if (x.endsWith('\u094d') && x.length > 2) out.push(x.slice(0, -1)); return out }
+const list = (v) => (Array.isArray(v) ? v.map(String) : typeof v === 'string' ? v.split(/[,;]/).map((s) => s.trim()) : []).filter(Boolean)
+
+// meanings of an entry or a draft whichever shape it has: translations, else the senses' translations
+function meaningsOf(x) {
+  const out = {}
+  const add = (tr) => { for (const [k, v] of Object.entries(tr || {})) if (LANG_RE.test(k)) { const l = list(v); if (l.length) out[k] = [...new Set([...(out[k] || []), ...l])].slice(0, 12) } }
+  add(x?.translations)
+  for (const s of x?.senses || []) add(s?.translations)
+  return out
+}
+
+// the filters of the list, shared by the list and by "approve/reject everything that matches"
+function filterConds(sp, status, q) {
+  const conds = ['_type == "glossaryDraft"', 'hidden != true']          // drafts of a kosha with "Hide drafts" ticked never show here
+  const params = {}
+  if (status !== 'all') { conds.push('status == $s'); params.s = status }
+  if (q) { conds.push('lemma >= $a && lemma < $b'); params.a = q; params.b = q + '\uffff' }
+  const agent = sp.get('agent')
+  if (agent === 'ok') conds.push('agent.verdict == "ok"')
+  else if (agent === 'check') conds.push('agent.verdict in ["check", "fix", "reject"]')
+  else if (agent === 'none') conds.push('!defined(agent.verdict)')
+  const kosha = String(sp.get('kosha') || '').slice(0, 120)
+  if (kosha === '_none') conds.push('!defined(kosha)')
+  else if (kosha) { conds.push('kosha == $k'); params.k = kosha }
+  const kind = sp.get('kind')
+  if (kind === 'new' || kind === 'add') { conds.push(kind === 'add' ? 'kind == "add"' : 'kind != "add"') }
+  const pos = sp.get('pos')
+  if (pos && POS.includes(pos)) { conds.push('entry.pos == $pos'); params.pos = pos }
+  return {conds, params}
+}
+const chunk = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.push(a.slice(i, i + n)); return o }
+const decideSet = (to, who, now, reason) => to === 'approved' ? {status: 'approved', reviewedBy: who, reviewedAt: now, approvedVia: 'bulk-select'}
+  : to === 'rejected' ? {status: 'rejected', reviewedBy: who, reviewedAt: now, ...(reason ? {rejectReason: String(reason).slice(0, 80)} : {})}
+  : {status: 'pending', reviewedBy: who, reviewedAt: now, autoDecided: false}
+
+export async function onRequest({request, env, data}) {
+  const miss = ['KOSHALAYA_PROJECT_ID', 'KOSHALAYA_TOKEN'].filter((k) => !env[k])
+  if (miss.length) return json({error: `Setup problem: ${miss.join(', ')} not set in Cloudflare Pages (see GLOSSARY-AI.md).`}, 500)
+  const url = new URL(request.url)
+  const path = url.pathname.replace(/\/+$/, '')
+  const minConf = Number(env.GLOSS_AGENT_MIN) > 0 ? Number(env.GLOSS_AGENT_MIN) : 0.9
+  try {
+    if (request.method === 'GET' && path === '/api/gloss/list') {
+      const s = url.searchParams.get('status')
+      const status = s === 'all' || STATUSES.includes(s) ? s : 'pending'
+      const q = dev(url.searchParams.get('q'))
+      const agent = url.searchParams.get('agent')
+      const {conds, params} = filterConds(url.searchParams, status, q)
+      const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit'), 10) || 60, 20), 200)
+      const offset = Math.max(parseInt(url.searchParams.get('offset'), 10) || 0, 0)
+      const total = await query(env, `count(*[${conds.join(' && ')}])`, params)
+      const items = await query(env, `*[${conds.join(' && ')}] | order(timesUsed desc, lemma asc)[${offset}...${offset + limit}]{${FIELDS}}`, params)
+      const lemmas = [...new Set(items.map((x) => x.lemma).filter(Boolean))]
+      const same = lemmas.length ? await query(env, '*[_type == "glossaryDraft" && hidden != true && lemma in $l]{_id, lemma, status, source}', {l: lemmas}) : []
+      for (const it of items) it.dups = same.filter((x) => x.lemma === it.lemma && x._id !== it._id)
+      const H = '_type == "glossaryDraft" && hidden != true'
+      const P = `${H} && status == "pending"`
+      const counts = await query(env, `{"pending": count(*[${P}]), "approved": count(*[${H} && status == "approved"]),
+        "rejected": count(*[${H} && status == "rejected"]), "exported": count(*[${H} && status == "exported"]),
+        "agentOk": count(*[${P} && agent.verdict == "ok"]), "agentCheck": count(*[${P} && agent.verdict in ["check", "fix", "reject"]]),
+        "agentNone": count(*[${P} && !defined(agent.verdict)])}`)
+      return json({items, counts, total, offset, limit})
+    }
+
+    if (request.method === 'GET' && path === '/api/gloss/lookup') {
+      const lemma = dev(url.searchParams.get('lemma'))
+      if (!lemma) return json({error: 'No word'}, 400)
+      const v = variants(lemma)
+      const pages = await query(env, `*[_type == "glossaryPage" && !(_id in path("drafts.**"))]{"e": entries[lemma in $l]{entryId, lemma, pos, grammar, linga, translations, "senses": senses[]{translations}}}`, {l: v}).catch(() => [])
+      const glossary = []
+      for (const p of pages || []) for (const e of p.e || []) glossary.push({entryId: e.entryId, lemma: e.lemma, pos: e.pos || '', linga: e.linga || e.grammar?.linga || '', translations: meaningsOf(e)})
+      const drafts = (await query(env, '*[_type == "glossaryDraft" && hidden != true && lemma in $l]{_id, status, kind, source, lemma, entry}', {l: v})).map((d) => ({
+        _id: d._id, status: d.status, kind: d.kind, source: d.source || '', lemma: d.lemma, pos: d.entry?.pos || '', linga: d.entry?.linga || '', translations: meaningsOf(d.entry),
+      }))
+      return json({lemma, glossary, drafts})
+    }
+
+    if (request.method === 'POST' && path === '/api/gloss/decide') {
+      const b = await request.json().catch(() => ({}))
+      if (!ID_RE.test(b.id || '')) return json({error: 'Bad id'}, 400)
+      const status = {approve: 'approved', reject: 'rejected', reopen: 'pending'}[b.action]
+      if (!status) return json({error: 'Bad action'}, 400)
+      const d = await query(env, '*[_id == $id][0]{_id, _rev, status, entry}', {id: b.id})
+      if (!d) return json({error: 'Draft not found'}, 404)
+      if (d.status === 'exported') return json({error: 'Already exported; it cannot be changed here.'}, 409)
+      const set = {status, reviewedBy: data.reviewer, reviewedAt: new Date().toISOString()}
+      const unset = []
+      if (status === 'pending') { set.autoDecided = false; unset.push('approvedVia', 'rejectReason') }    // back to the queue: whoever decided before, a human decides now
+      if (status === 'rejected' && b.reason) set.rejectReason = String(b.reason).slice(0, 80)
+      const e = b.entry
+      if (e && typeof e === 'object' && status === 'approved') {
+        let changed = false
+        if (e.pos !== undefined && POS.includes(e.pos) && e.pos !== d.entry?.pos) { set['entry.pos'] = e.pos; changed = true }
+        if (e.linga !== undefined && (e.linga === '' || LINGA.includes(e.linga)) && (e.linga || '') !== (d.entry?.linga || '')) { set['entry.linga'] = e.linga; changed = true }
+        if (e.translations && typeof e.translations === 'object') {
+          const tr = {}
+          for (const [k, v] of Object.entries(e.translations)) if (LANG_RE.test(k)) { const m = meanings(v); if (m.length) tr[k] = m }
+          if (JSON.stringify(tr) !== JSON.stringify(d.entry?.translations || {})) { set['entry.translations'] = tr; changed = true }
+        }
+        if (changed) set.editedBy = data.reviewer
+      }
+      const cr = dev(b.crossRef)                                                                           // "the meanings were copied from this entry"
+      if (cr && cr.length <= 40 && status === 'approved') set.crossRef = cr
+      const patch = {id: d._id, ifRevisionID: d._rev, set}
+      if (unset.length) patch.unset = unset
+      await mutate(env, [{patch}])
+      return json({ok: true})
+    }
+
+    if (request.method === 'GET' && path === '/api/gloss/facets') {          // which koshas / sources have visible drafts (hidden ones are left out)
+      const rows = await query(env, '*[_type == "glossaryDraft" && hidden != true]{kosha, source, status}')
+      const m = new Map()
+      for (const r of rows) {
+        const key = r.kosha || '_none'
+        const o = m.get(key) || {kosha: key, source: r.source || '', pending: 0, approved: 0, rejected: 0, exported: 0}
+        if (r.status in o) o[r.status]++
+        m.set(key, o)
+      }
+      return json({koshas: [...m.values()].sort((a, b) => b.pending - a.pending)})
+    }
+
+    if (request.method === 'POST' && path === '/api/gloss/bulk') {
+      const b = await request.json().catch(() => ({}))
+      const to = {approve: 'approved', reject: 'rejected', reopen: 'pending'}[b.to]
+      if (b.action === 'decide-ids' && to) {                                   // the ticked cards
+        const ids = (Array.isArray(b.ids) ? b.ids : []).filter((x) => ID_RE.test(x || '')).slice(0, 200)
+        const rows = ids.length ? await query(env, '*[_id in $ids && _type == "glossaryDraft" && status != "exported"]{_id, _rev}', {ids}) : []
+        const now = new Date().toISOString()
+        for (const part of chunk(rows, 100)) await mutate(env, part.map((r) => ({patch: {id: r._id, ifRevisionID: r._rev, set: decideSet(to, data.reviewer, now, b.reason || 'bulk'), ...(to === 'pending' ? {unset: ['approvedVia', 'rejectReason']} : {})}})))
+        return json({ok: true, done: rows.length})
+      }
+      if (b.action === 'decide-filter' && (to === 'approved' || to === 'rejected')) {   // everything the filters match (To review only), 200 per call
+        const f = b.filter || {}
+        const sp = new URLSearchParams({kosha: f.kosha || '', kind: f.kind || '', pos: f.pos || '', agent: f.agent || ''})
+        const {conds, params} = filterConds(sp, 'pending', dev(f.q))
+        const rows = await query(env, `*[${conds.join(' && ')}][0...200]{_id, _rev}`, params)
+        const now = new Date().toISOString()
+        for (const part of chunk(rows, 100)) await mutate(env, part.map((r) => ({patch: {id: r._id, ifRevisionID: r._rev, set: decideSet(to, data.reviewer, now, 'bulk')}})))
+        const remaining = await query(env, `count(*[${conds.join(' && ')}])`, params)
+        return json({ok: true, done: rows.length, remaining})
+      }
+      if (b.action !== 'approve-agent-ok') return json({error: 'Bad action'}, 400)
+      const limit = Math.min(Math.max(parseInt(b.limit, 10) || 25, 1), 50)
+      const rows = await query(env, `*[_type == "glossaryDraft" && status == "pending" && agent.verdict == "ok" && agent.confidence >= $c && agent.audit != true][0...${limit}]{_id, _rev}`, {c: minConf})
+      const now = new Date().toISOString()
+      if (rows.length) await mutate(env, rows.map((r) => ({patch: {id: r._id, ifRevisionID: r._rev, set: {status: 'approved', reviewedBy: data.reviewer, reviewedAt: now, approvedVia: 'agent-ok-bulk'}}})))
+      return json({ok: true, approved: rows.length})
+    }
+
+    if (request.method === 'GET' && path === '/api/gloss/agent-stats') {
+      const rows = await query(env, '*[_type == "glossaryDraft" && defined(agent.verdict)]{status, "v": agent.verdict, "auto": autoDecided, "audit": agent.audit}')
+      const st = {checked: rows.length, ok: 0, check: 0, humanDecided: 0, agree: 0, autoApproved: 0, autoRejected: 0, auditPending: 0}
+      for (const r of rows) {
+        if (r.v === 'ok') st.ok++; else st.check++
+        if (r.auto && r.status === 'approved') st.autoApproved++
+        if (r.auto && r.status === 'rejected') st.autoRejected++
+        if (r.audit && r.status === 'pending') st.auditPending++
+        const human = ['approved', 'rejected', 'exported'].includes(r.status) && !r.auto
+        if (!human || !['ok', 'reject'].includes(r.v)) continue            // "check" and "fix" make no promise to compare with
+        st.humanDecided++
+        if ((r.v === 'ok') === (r.status !== 'rejected')) st.agree++
+      }
+      st.pct = st.humanDecided ? Math.round((100 * st.agree) / st.humanDecided) : null
+      return json(st)
+    }
+  } catch (err) {
+    return json({error: String(err.message || err).slice(0, 300)}, 500)
+  }
+  return json({error: 'Not found'}, 404)
+}

@@ -3,7 +3,7 @@ import {useEffect, useState} from 'react'
 // "Add kosha" tab: a scanned dictionary (kosha) on Internet Archive (or any direct PDF link). The Koshalaya jobs on GitHub read it page by page
 // and write DRAFT glossary entries, which are reviewed in the "Glossary" tab. Progress is shown below.
 // API: POST /api/kosha/add, POST /api/kosha/continue, GET /api/kosha/jobs, GET /api/kosha/runs   (functions/api/kosha/[[path]].js)
-const STATUS = {queued: 'Waiting to start', reading: 'Reading pages', drafts_ready: 'Drafts ready to review', error: 'Problem', stopped: 'Stopped'}
+const STATUS = {queued: 'Waiting to start', reading: 'Reading pages', drafts_ready: 'Drafts ready to review', error: 'Problem', stopped: 'Stopped', paused: 'Paused'}
 const when = (t) => (t ? new Date(t).toLocaleString() : '')
 const leafLink = (url, n) => { const m = String(url || '').match(/archive\.org\/(?:details|download)\/([^/?#]+)/); return m ? `https://archive.org/details/${m[1]}/page/n${Number(n) - 1}/mode/1up` : '' }
 
@@ -15,10 +15,13 @@ export default function AddKosha({api, post}) {
   const [jobs, setJobs] = useState([])
   const [runs, setRuns] = useState([])
   const [err, setErr] = useState('')
+  const [ed, setEd] = useState(null)               // the book whose settings are being edited
+  const [quota, setQuota] = useState(null)         // AI pages read today
 
   const load = () => {
     api('/api/kosha/jobs').then((r) => { setJobs(r.jobs || []); setErr('') }).catch((e) => setErr(e.message))
     api('/api/kosha/runs').then((r) => setRuns(r.runs || [])).catch(() => {})
+    api('/api/kosha/quota').then(setQuota).catch(() => {})
   }
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t) }, [])
 
@@ -36,7 +39,17 @@ export default function AddKosha({api, post}) {
     } catch (x) { setMsg({ok: false, text: x.message}) }
     setBusy(false)
   }
-  const stop = async (slug) => { if (!window.confirm('Stop reading this kosha? The progress and the drafts so far are kept.')) return; try { await post('/api/kosha/stop', {slug}); setTimeout(load, 2000) } catch (x) { setErr(x.message) } }
+  const stop = async (slug) => { if (!window.confirm('Stop reading this kosha? The progress and the drafts so far are kept, and you can Resume later.')) return; try { await post('/api/kosha/stop', {slug}); setTimeout(load, 2000) } catch (x) { setErr(x.message) } }
+  const openEdit = (j) => setEd({slug: j.slug, workCode: j.workCode || '', layout: j.layout || '',
+    langAbbr: (j.langAbbr || []).map((x) => `${x.label} = ${x.lang}`).join('\n'), refAbbr: (j.refAbbr || []).map((x) => `${x.label} = ${x.meaning}`).join('\n'), from: '', to: ''})
+  const saveSettings = async () => {
+    if (!ed) return
+    if ((ed.from || ed.to) && !window.confirm(`Read pages ${ed.from}-${ed.to} again? Their drafts still in “To review” are replaced; approved and rejected drafts stay.`)) return
+    try { await post('/api/kosha/settings', {slug: ed.slug, workCode: ed.workCode, layout: ed.layout, langAbbr: ed.langAbbr, refAbbr: ed.refAbbr, rereadFrom: ed.from, rereadTo: ed.to}); setEd(null); setTimeout(load, 3000) } catch (x) { setErr(x.message) }
+  }
+  const setPriority = async (slug, priority) => { try { await post('/api/kosha/priority', {slug, priority}); setTimeout(load, 1000) } catch (x) { setErr(x.message) } }
+  const retry = async (slug) => { if (!window.confirm('Read the skipped pages again? Only those pages are read.')) return; try { await post('/api/kosha/retry-skipped', {slug}); setTimeout(load, 3000) } catch (x) { setErr(x.message) } }
+  const pause = async (slug) => { try { await post('/api/kosha/pause', {slug}); setTimeout(load, 2000) } catch (x) { setErr(x.message) } }
   const hide = async (slug, hidden) => { try { await post('/api/kosha/hide', {slug, hidden}); setTimeout(load, 1500) } catch (x) { setErr(x.message) } }
   const remove = async (slug, name) => {
     if (!window.confirm(`Remove “${name}” completely?\nIts drafts that are not approved/exported and its saved page readings are deleted. This cannot be undone.`)) return
@@ -87,17 +100,19 @@ export default function AddKosha({api, post}) {
       </form>
 
       <div className="card" style={{flex: '2 1 380px'}}>
-        <b>My koshas</b> <button type="button" className="alt" onClick={load}>Refresh</button>
+        <b>My koshas</b>{quota && <small className="muted"> · AI pages read today (UTC): {quota.pages}</small>} <button type="button" className="alt" onClick={load}>Refresh</button>
         {err && <p className="err">{err}</p>}
         {!jobs.length && !err && <p className="muted">Nothing yet.</p>}
         {jobs.map((j) => (
           <div key={j._id} style={{borderTop: '1px solid #eee', padding: '8px 0'}}>
             <b>{j.name}</b> <small className="muted">{j.pdfFirst ? `pages ${j.pdfFirst}–${j.pdfLast}` : 'whole book'} · {STATUS[j.status] || j.status}</small><br />
+            {j.pagesTotal > 0 && <progress value={j.pagesRead || 0} max={j.pagesTotal} style={{width: '100%', height: 8}} />}
             <small>
               {j.pagesTotal ? `${j.pagesRead || 0} of ${j.pagesTotal} pages read` : ''}
               {j.pending || j.approved || j.exported ? ` · drafts: ${j.pending} to review, ${j.approved} approved, ${j.exported} exported` : ''}
             </small><br />
             {j.message && <small className="muted">{j.message}</small>}<br />
+            {j.quotaHitAt && Date.now() - new Date(j.quotaHitAt).getTime() < 864e5 && <><small className="muted">The AI quota was used up {when(j.quotaHitAt)}. The daily run (10:00 UTC) or “Resume” tries again.</small><br /></>}
             {(j.skippedPages || []).length > 0 && <><small className="muted">Pages the AI could not read: {(j.skippedPages || []).map((n, i) => <span key={n}>{i ? ', ' : ''}{leafLink(j.url, n) ? <a href={leafLink(j.url, n)} target="_blank" rel="noreferrer">{n}</a> : n}</span>)}</small><br /></>}
             <small className="muted">{when(j.updatedAt)}{j.requestedBy ? ` · ${j.requestedBy}` : ''}</small>{' '}
             {j.lastRunUrl && <small><a href={j.lastRunUrl} target="_blank" rel="noreferrer">log</a></small>}{' '}
@@ -105,9 +120,31 @@ export default function AddKosha({api, post}) {
             <label style={{display: 'inline-flex', alignItems: 'center', gap: 4, margin: '0 6px', cursor: 'pointer'}} title="Hidden drafts are not shown in the Glossary tab and are not exported. Nothing is deleted; switch off to get them back.">
               <input type="checkbox" style={{width: 'auto', margin: 0}} checked={!!j.hidden} onChange={(e) => hide(j.slug, e.target.checked)} /><small>Hide drafts</small>
             </label>{j.hidden && <small className="muted"> drafts hidden: not in Glossary, not exported </small>}
-            {(j.status === 'reading' || j.status === 'error' || j.status === 'queued' || j.status === 'stopped') && <button type="button" className="alt" onClick={() => again(j.slug)}>Read more now</button>}{' '}
-            {(j.status === 'reading' || j.status === 'queued') && <button type="button" className="alt" onClick={() => stop(j.slug)}>Stop</button>}
-            {(j.status === 'stopped' || j.status === 'error' || j.status === 'drafts_ready') && <button type="button" className="alt" onClick={() => remove(j.slug, j.name)}>Remove book</button>}
+            <select value={j.priority || 0} onChange={(e) => setPriority(j.slug, Number(e.target.value))} title="Which book the importer reads first when several are waiting" style={{width: 'auto'}}>
+              <option value={1}>High priority</option><option value={0}>Normal</option><option value={-1}>Low priority</option>
+            </select>{' '}
+            {(j.status === 'reading' || j.status === 'queued') && <button type="button" className="alt" onClick={() => again(j.slug)}>Read more now</button>}{' '}
+            {(j.status === 'paused' || j.status === 'stopped') && <button type="button" onClick={() => again(j.slug)}>▶ Resume</button>}
+            {j.status === 'error' && <button type="button" className="alt" onClick={() => again(j.slug)}>Try again</button>}{' '}
+            {(j.status === 'reading' || j.status === 'queued') && <button type="button" className="alt" onClick={() => pause(j.slug)}>⏸ Pause</button>}{' '}
+            {(j.status === 'reading' || j.status === 'queued' || j.status === 'paused') && <button type="button" className="alt" onClick={() => stop(j.slug)}>⏹ Stop</button>}
+            {(j.status === 'paused' || j.status === 'stopped' || j.status === 'error' || j.status === 'drafts_ready') && <button type="button" className="alt" onClick={() => remove(j.slug, j.name)}>Remove book</button>}{' '}
+            {(j.skippedPages || []).length > 0 && ['drafts_ready', 'paused', 'stopped', 'error'].includes(j.status) && <button type="button" className="alt" onClick={() => retry(j.slug)}>Re-read {(j.skippedPages || []).length} skipped pages</button>}{' '}
+            {['paused', 'stopped', 'drafts_ready', 'error'].includes(j.status) && <button type="button" className="alt" onClick={() => openEdit(j)}>⚙ Settings</button>}
+            {ed && ed.slug === j.slug && (
+              <div style={{background: '#faf6ee', padding: 8, borderRadius: 6, marginTop: 6}}>
+                <small>How one entry looks</small>
+                <textarea rows={3} value={ed.layout} onChange={(e) => setEd({...ed, layout: e.target.value})} />
+                <small>Work code</small> <input value={ed.workCode} onChange={(e) => setEd({...ed, workCode: e.target.value})} style={{width: 90}} />
+                <br /><small>Language abbreviations (one per line: abbreviation = language code)</small>
+                <textarea rows={3} value={ed.langAbbr} onChange={(e) => setEd({...ed, langAbbr: e.target.value})} />
+                <small>Reference abbreviations (abbreviation = meaning)</small>
+                <textarea rows={3} value={ed.refAbbr} onChange={(e) => setEd({...ed, refAbbr: e.target.value})} />
+                <small>Read pages again with these settings (PDF page numbers; leave empty to only save):</small>{' '}
+                <input value={ed.from} onChange={(e) => setEd({...ed, from: e.target.value})} placeholder="from" style={{width: 70}} /> – <input value={ed.to} onChange={(e) => setEd({...ed, to: e.target.value})} placeholder="to" style={{width: 70}} />
+                <br /><button type="button" onClick={saveSettings}>Save</button>{' '}<button type="button" className="alt" onClick={() => setEd(null)}>Cancel</button>
+              </div>
+            )}
           </div>
         ))}
         <p style={{marginTop: 12}}><b>Recent runs</b></p>

@@ -52,11 +52,16 @@ export async function onRequest({request, env, data}) {
   try {
     if (request.method === 'GET' && path === '/api/kosha/jobs') {
       const jobs = await query(env, `*[_type == "koshaJob"] | order(requestedAt desc)[0...50]{
-        _id, name, slug, url, status, hidden, message, pagesRead, pagesTotal, skippedPages, pdfFirst, pdfLast, draftsNew, draftsAdd, headwords, requestedBy, requestedAt, updatedAt, lastRunUrl,
+        _id, name, slug, url, status, hidden, message, pagesRead, pagesTotal, skippedPages, pdfFirst, pdfLast, draftsNew, draftsAdd, headwords, requestedBy, requestedAt, updatedAt, lastRunUrl, quotaHitAt, priority, workCode, layout, "langAbbr": langAbbr[]{label, lang}, "refAbbr": refAbbr[]{label, meaning},
         "pending": count(*[_type == "glossaryDraft" && kosha == ^.slug && status == "pending"]),
         "approved": count(*[_type == "glossaryDraft" && kosha == ^.slug && status == "approved"]),
         "exported": count(*[_type == "glossaryDraft" && kosha == ^.slug && status == "exported"])}`)
       return json({jobs})
+    }
+    if (request.method === 'GET' && path === '/api/kosha/quota') {          // pages the importer sent to the AI today (UTC)
+      const r = await query(env, '*[_id == "koshaQuotaDay"][0]{day, pages}')
+      const today = new Date().toISOString().slice(0, 10)
+      return json({day: today, pages: r && r.day === today ? r.pages : 0})
     }
     if (request.method === 'GET' && path === '/api/kosha/runs') {
       const wf = env.KOSHA_WORKFLOW || 'kosha-import.yml'
@@ -86,7 +91,49 @@ export async function onRequest({request, env, data}) {
       const slug = clean(b.slug, 80)
       const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id}', {s: slug})
       if (!d) return json({error: 'Kosha not found'}, 404)
-      await mutate(env, [{patch: {id: d._id, set: {status: 'stopped', message: `Stopped by ${data.reviewer || 'a reviewer'}. Press "Read more now" to continue.`, updatedAt: new Date().toISOString()}}}])
+      await mutate(env, [{patch: {id: d._id, set: {status: 'stopped', message: `Stopped by ${data.reviewer || 'a reviewer'}. Press "Resume" to continue.`, updatedAt: new Date().toISOString()}}}])
+      return json({ok: true})
+    }
+    if (path === '/api/kosha/settings') {                                  // change how a book is read; optionally read some pages again
+      const slug = clean(b.slug, 80)
+      const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id, status, pdfFirst, pdfLast}', {s: slug})
+      if (!d) return json({error: 'Kosha not found'}, 404)
+      if (d.status === 'reading' || d.status === 'queued') return json({error: 'Pause the book first, then change its settings.'}, 409)
+      const set = {workCode: clean(b.workCode, 20).toUpperCase(), layout: clean(b.layout, 600),
+                   langAbbr: pairs(b.langAbbr, 'lang').filter((x) => LANG_RE.test(x.lang)), refAbbr: pairs(b.refAbbr, 'meaning'), updatedAt: new Date().toISOString()}
+      const from = parseInt(b.rereadFrom, 10) || 0, to = parseInt(b.rereadTo, 10) || 0
+      if (from || to) {
+        if (!(from > 0 && to >= from) || to - from > 2000) return json({error: 'To read pages again give both a first and a last page (PDF page numbers, first <= last), or leave both empty.'}, 400)
+        if (d.pdfFirst && (from < d.pdfFirst || (d.pdfLast && to > d.pdfLast))) return json({error: `This book is read from page ${d.pdfFirst} to ${d.pdfLast}.`}, 400)
+        Object.assign(set, {rereadFrom: from, rereadTo: to, status: 'queued', message: `Waiting to read pages ${from}-${to} again`})
+      }
+      await mutate(env, [{patch: {id: d._id, set}}])
+      if (from) await dispatch(env, {job: slug})
+      return json({ok: true})
+    }
+    if (path === '/api/kosha/priority') {                                  // which book the importer reads first (1 high, 0 normal, -1 low)
+      const slug = clean(b.slug, 80), pr = [-1, 0, 1].includes(Number(b.priority)) ? Number(b.priority) : 0
+      const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id}', {s: slug})
+      if (!d) return json({error: 'Kosha not found'}, 404)
+      await mutate(env, [{patch: {id: d._id, set: {priority: pr}}}])
+      return json({ok: true})
+    }
+    if (path === '/api/kosha/retry-skipped') {                             // read again only the pages the AI could not read
+      const slug = clean(b.slug, 80)
+      const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id, status, skippedPages}', {s: slug})
+      if (!d) return json({error: 'Kosha not found'}, 404)
+      if (d.status === 'reading' || d.status === 'queued') return json({error: 'Pause the book first (or wait until it is idle), then re-read the skipped pages.'}, 409)
+      if (!(d.skippedPages || []).length) return json({error: 'This book has no skipped pages.'}, 400)
+      await mutate(env, [{patch: {id: d._id, set: {retryPages: d.skippedPages, status: 'queued', message: `Waiting to re-read ${d.skippedPages.length} skipped pages`, updatedAt: new Date().toISOString()}}}])
+      await dispatch(env, {job: slug})
+      return json({ok: true})
+    }
+    if (path === '/api/kosha/pause') {                                     // like Stop, but the book is only put on hold: press Resume to go on
+      const slug = clean(b.slug, 80)
+      const d = await query(env, '*[_type == "koshaJob" && slug == $s][0]{_id, status}', {s: slug})
+      if (!d) return json({error: 'Kosha not found'}, 404)
+      if (d.status !== 'reading' && d.status !== 'queued') return json({error: 'Only a book that is reading or waiting can be paused.'}, 409)
+      await mutate(env, [{patch: {id: d._id, set: {status: 'paused', message: `Paused by ${data.reviewer || 'a reviewer'}. Press "Resume" to continue.`, updatedAt: new Date().toISOString()}}}])
       return json({ok: true})
     }
     if (path === '/api/kosha/hide') {
