@@ -5,6 +5,7 @@ import MyImports from './MyImports.jsx'
 import BookCodes from './BookCodes.jsx'
 import AddKosha from './AddKosha.jsx'
 import GlossaryReview from './GlossaryReview.jsx'
+import Documents from './Documents.jsx'
 import LinkBox from './LinkBox.jsx'
 
 const api = async (path, opts) => {
@@ -462,7 +463,7 @@ export default function App() {
     <>
       <nav className="nav">
         <span>
-          {[['sample', 'Sample review'], ['all', 'All verses'], ['tr', 'Translations'], ['pdf', 'PDF review'], ['add', 'Add book'], ['imports', 'My imports'], ['kosha', 'Add kosha'], ['gloss', 'Glossary'], ['codes', 'Book codes'], ['history', 'History']].map(([k, label]) => (
+          {[['sample', 'Sample review'], ['all', 'All verses'], ['tr', 'Translations'], ['pdf', 'PDF review'], ['add', 'Add book'], ['imports', 'My imports'], ['kosha', 'Add kosha'], ['gloss', 'Glossary'], ['codes', 'Book codes'], ['docs', 'Documents'], ['history', 'History']].map(([k, label]) => (
             <button key={k} className={'tab' + (tab === k ? ' on' : '')} onClick={() => setTab(k)}>{label}</button>
           ))}
         </span>
@@ -477,6 +478,7 @@ export default function App() {
       {tab === 'imports' && <MyImports api={api} post={post} />}
       {tab === 'kosha' && <AddKosha api={api} post={post} />}
       {tab === 'gloss' && <GlossaryReview api={api} post={post} />}
+      {tab === 'docs' && <Documents api={api} post={post} />}
       {tab === 'history' && <History />}
       <LinkBox api={api} post={post} />
     </>
