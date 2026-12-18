@@ -670,9 +670,54 @@ def devanagari_for(kind: str, text: str) -> str:
     return to_devanagari(text)
 
 
+_COMM_SCRIPTS = {"kannada": (0x0C80, 0x0CFF), "telugu": (0x0C00, 0x0C7F), "malayalam": (0x0D00, 0x0D7F), "gujarati": (0x0A80, 0x0AFF),
+                "bengali": (0x0980, 0x09FF), "odia": (0x0B00, 0x0B7F), "oriya": (0x0B00, 0x0B7F), "punjabi": (0x0A00, 0x0A7F),
+                "tamil": (0x0B80, 0x0BFF)}
+
+
+def _script_share(text: str, rng: tuple) -> tuple:
+    """(share of the letters that lie in the Unicode range, number of letters)"""
+    letters = [c for c in (text or "") if c.isalpha()]
+    if not letters:
+        return 0.0, 0
+    return sum(1 for c in letters if rng[0] <= ord(c) <= rng[1]) / len(letters), len(letters)
+
+
+def _prepare_script_rule(pages, nocomm: bool) -> int:
+    """A book whose verses are Devanagari but whose commentary is in another script: a long block written only in that script is
+    commentary, whatever label the OCR gave it. Sets BOOK["_splitScript"] for _normalise_block. Returns how many blocks it will re-label."""
+    BOOK.pop("_splitScript", None)
+    rng = _COMM_SCRIPTS.get(str(BOOK.get("translationLanguage") or "").strip().lower())
+    if not rng or nocomm:
+        return 0
+    deva = other = 0
+    blocks = []
+    for pj in pages:
+        blocks += json.loads(pj.read_text(encoding="utf-8")).get("blocks", [])
+    for raw in blocks:
+        t = raw.get("text") or ""
+        if raw.get("kind") != "mula" or ("॥" not in t and "।" not in t):
+            continue                                       # verses end with । or ॥; commentary paragraphs normally do not
+        d, n = _script_share(t, (0x0900, 0x097F))
+        c, _ = _script_share(t, rng)
+        if n >= 10:
+            deva += d >= 0.6
+            other += c >= 0.6
+    if deva < 5 or deva < 3 * other:
+        return 0
+    BOOK["_splitScript"] = rng
+    return sum(1 for raw in blocks if raw.get("kind") in ("mula", "other")
+               and (lambda s: s[0] >= 0.8 and s[1] >= (20 if raw.get("kind") == "mula" else 40))(_script_share(raw.get("text") or "", rng)))
+
+
 def _normalise_block(b: dict) -> dict:
     """Safety net in case the model left '॥ १४ ॥' inside the text."""
     b = dict(b)
+    rng_ = BOOK.get("_splitScript")
+    if rng_ and b.get("kind") in ("mula", "other"):          # commentary in its own script, whatever label the OCR gave it
+        share_, n_ = _script_share((b.get("text") or "").strip(), rng_)
+        if share_ >= 0.8 and n_ >= (20 if b.get("kind") == "mula" else 40):
+            b["kind"] = "tika"
     text = devanagari_for(b.get("kind"), (b.get("text") or "").strip())      # script first, so "॥ ೧೪ ॥" is found too
     m = _TRAILING_NUM.search(text)
     if m:
@@ -835,6 +880,9 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
     auto_n = 0
     nocomm = no_commentary()
     follows = bool(BOOK.get("tikaFollowsVerse")) or BOOK.get("mode") == "commentary"
+    n_re = _prepare_script_rule(pages, nocomm)
+    if n_re:
+        issues.append(f"{n_re} block(s) written in the commentary script were read as verse text by the OCR; they are treated as commentary")
     if not follows and not nocomm:
         # Some books print the commentary right after its verse WITHOUT a closing number (e.g. a Kannada tika after each verse).
         # When almost all commentary blocks of the book have no number, each one belongs to the verse printed just before it.
