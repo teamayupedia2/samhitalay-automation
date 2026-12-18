@@ -1,0 +1,7 @@
+{
+ "files": [
+  "pdf-import/pdf_import.py",
+  "review-app/functions/api/import/[[path]].js",
+  "review-app/src/MyImports.jsx"
+ ]
+}

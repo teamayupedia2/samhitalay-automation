@@ -112,7 +112,7 @@ async function publishDrafts(env, slug, skip) {
   const code = await sanityQueryP(env, '*[_id == $id][0].code', {id: `pdfImportJob-${slug}`})
   if (!code) throw new Error('This book has no code yet, so its chapters cannot be found.')
   skip = Array.isArray(skip) ? skip.slice(0, 500) : []
-  let published = 0
+  let published = 0, cleaned = 0
   const skipped = []
   for (let round = 0; round < 10 && Date.now() - t0 < 15000; round++) {
     const drafts = await sanityQueryP(env, DRAFTS_Q + '[0...3]', {c: code, skip})
@@ -124,6 +124,11 @@ async function publishDrafts(env, slug, skip) {
     for (const d of drafts) {
       const pid = d._id.replace(/^drafts\./, ''), st = d.pdfImport?.reviewStatus, ex = existing[pid]
       let why = ''
+      const stale = ex && ex.pdfImport && ex.pdfImport.reviewStatus === 'unreviewed' && ex._updatedAt > d._updatedAt && !(ex.verses || []).some((v) => v.pdfMeta?.editedBy)
+      if (!(d.verses || []).length || stale) {                        // empty leftovers, and drafts older than the (newer, untouched) live copy: just remove them
+        muts.push({delete: {id: d._id}}); cleaned++
+        continue
+      }
       if (st && st !== 'unreviewed') why = `review status is ${st}`
       else if (ex) {
         const vs = ex.verses || []
@@ -144,7 +149,7 @@ async function publishDrafts(env, slug, skip) {
     if (muts.length) await sanityMutate(env, muts)
   }
   const remaining = await sanityQueryP(env, `count(${DRAFTS_Q})`, {c: code, skip})
-  return {ok: true, code, published, skipped, remaining}
+  return {ok: true, code, published, cleaned, skipped, remaining}
 }
 
 export async function onRequest({request, env, data}) {

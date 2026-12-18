@@ -1311,6 +1311,11 @@ def push(chapters_dir: Path, commit: bool, force: bool, draft: bool, only: set[i
             (bk / f"{existing['_id'].replace('.', '_')}-{now.replace(':', '')}.json").write_text(json.dumps(existing, ensure_ascii=False), encoding="utf-8")
         sanity.replace(doc)
         print(f"{'replaced' if existing else 'created'} {doc['_id']} ({len(doc['verses'])} verses)")
+        if not draft:                                  # a live push makes an older importer draft of this chapter stale (it would hide the new copy)
+            old = sanity.get("drafts." + doc["_id"])
+            if old and old.get("pdfImport") and not any((v.get("pdfMeta") or {}).get("editedBy") for v in old.get("verses") or []):
+                sanity.mutate([{"delete": {"id": "drafts." + doc["_id"]}}])
+                print(f"removed the older draft of {doc['_id']}")
 
 
 
