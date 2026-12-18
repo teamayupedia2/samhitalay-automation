@@ -34,7 +34,7 @@ function Bar({done, total}) {
   )
 }
 
-function Job({j, onContinue, busy, onAttach}) {
+function Job({j, onContinue, busy, onAttach, onPublish}) {
   const [label, hint] = STATUS[j.status] || [j.status || 'Unknown', '']
   const total = j.pagesTotal || 0, done = j.pagesRead || 0
   const complete = total > 0 && done >= total
@@ -97,6 +97,7 @@ function Job({j, onContinue, busy, onAttach}) {
         {j.lastRunUrl && <a href={j.lastRunUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">Run log</button></a>}
         {cmt && j.status === 'ready' && j.matched > 0 && <button type="button" disabled={busy === j.slug} onClick={() => onAttach(j.slug)}>{busy === j.slug ? 'Starting…' : 'Attach to Sanity'}</button>}
         {canContinue && <button type="button" className="alt" disabled={busy === j.slug} onClick={() => onContinue(j.slug)}>{busy === j.slug ? 'Starting…' : j.status === 'ready' ? 'Check the matches again' : 'Run again / continue'}</button>}
+        {!cmt && j.chDraft > 0 && j.code && <button type="button" disabled={busy === j.slug} onClick={() => onPublish(j.slug)}>{busy === j.slug ? 'Publishing…' : `Publish ${j.chDraft} draft${j.chDraft === 1 ? '' : 's'} now`}</button>}
         {j.sourceKind === 'upload' && <small className="muted">uploaded file</small>}
       </p>
     </div>
@@ -123,19 +124,50 @@ export default function MyImports({api, post}) {
     setBusy('')
   }
 
+  // publishes the drafts of one book (or of all books). The server does a few chapters per call; we call again until none are left.
+  const publishBook = async (slug, quiet = false) => {
+    const j = jobs?.find((x) => x.slug === slug)
+    if (!quiet && !window.confirm(`Publish ${j?.chDraft || 'all'} draft chapter(s) of "${j?.book || j?.name || slug}" now? They go live in Sanity and the draft copies are removed. Chapters already approved or edited are not touched.`)) return
+    setBusy(slug); if (!quiet) setNote('')
+    let skip = [], pub = 0, left = 1, guard = 0
+    const why = []
+    try {
+      while (left > 0 && guard++ < 300) {
+        const r = await post('/api/import/publish', {slug, skip})
+        pub += r.published || 0
+        for (const s of r.skipped || []) { skip.push(s.id); why.push(s.why) }
+        left = r.remaining || 0
+        setNote(`${j?.book || slug}: ${pub} published${left ? `, ${left} to go…` : ''}`)
+        if (!r.published && !(r.skipped || []).length) break      // no progress: stop instead of looping
+      }
+      setNote(`${j?.book || slug}: ${pub} chapter(s) published.${why.length ? ` Skipped ${why.length}: ${why.slice(0, 3).join('; ')}${why.length > 3 ? '…' : ''}` : ''}`)
+    } catch (e) { setNote(`${j?.book || slug}: ${e.message}`) }
+    setBusy(''); load()
+    return pub
+  }
+  const publishAll = async () => {
+    const list = (jobs || []).filter((j) => j.kind !== 'commentary' && j.chDraft > 0 && j.code)
+    if (!window.confirm(`Publish the drafts of ${list.length} book(s) (${list.reduce((a, j) => a + j.chDraft, 0)} chapters) now?`)) return
+    let total = 0
+    for (const j of list) total += (await publishBook(j.slug, true)) || 0
+    setNote(`Done: ${total} chapter(s) published in ${list.length} book(s).`)
+  }
+  const draftTotal = (jobs || []).filter((j) => j.kind !== 'commentary' && j.code).reduce((a, j) => a + (j.chDraft || 0), 0)
+
   const total = jobs?.length || 0
   const finished = jobs?.filter((j) => ['pushed', 'attached'].includes(j.status)).length || 0
   return (
     <main>
       <div className="card">
         <b>My imports</b> <button className="alt" onClick={load}>Refresh</button>
+        {draftTotal > 0 && <button type="button" disabled={!!busy} onClick={publishAll} style={{marginLeft: 8}}>Publish all {draftTotal} drafts</button>}
         {jobs && <small className="muted"> {total} book{total === 1 ? '' : 's'} · {finished} finished</small>}
         {err && <p className="tag-no">{err}</p>}
         {note && <p className="muted">{note}</p>}
         {jobs && !total && !err && <p className="muted">Nothing yet. Add a link or PDF in the "Add book" tab. Books started before this tab existed appear here after their next importer run.</p>}
         {!jobs && !err && <p className="muted">Loading…</p>}
       </div>
-      {jobs?.map((j) => <Job key={j._id} j={j} onContinue={cont} onAttach={(slug) => cont(slug, true)} busy={busy} />)}
+      {jobs?.map((j) => <Job key={j._id} j={j} onContinue={cont} onAttach={(slug) => cont(slug, true)} onPublish={publishBook} busy={busy} />)}
     </main>
   )
 }
