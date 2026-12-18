@@ -8,6 +8,7 @@ export const baseId = (id) => String(id || '').replace(/^drafts\./, '')
 export const ALL_Q = `*[_type == "chapter" && defined(pdfImport)] | order(samhitaCode asc, chapter asc){_id, title, chapterName, samhitaCode, chapter,
   "status": pdfImport.reviewStatus, "updated": _updatedAt,
   "units": count(verses[defined(pdfMeta)]),
+  "noTika": count(verses[defined(pdfMeta) && "missing-tika" in pdfMeta.flags]),
   "flagged": count(verses[count(pdfMeta.flags[!(@ match "edited-by-*" || @ == "prose")]) > 0]),
   "edited": count(verses[defined(pdfMeta.editedBy)]),
   "enriched": count(verses[defined(sandhiviccheda) || defined(anvaya)])}`
@@ -41,7 +42,7 @@ export function groupAll(rows, granths = [], bookOf = () => ({})) {
     const item = {
       id: e.id, viewId: shown._id, title: shown.title || '', chapterName: shown.chapterName || '', chapter: shown.chapter ?? null,
       state: e.draft ? (e.published ? 'both' : 'draft') : 'published',
-      status: e.published?.status || '', units: shown.units || 0, flagged: shown.flagged || 0, updated: shown.updated || '',
+      status: e.published?.status || '', noTika: shown.noTika || 0, units: shown.units || 0, flagged: shown.flagged || 0, updated: shown.updated || '',
       empty: !shown.units, blocked, canPublish: !!e.draft && !!shown.units && !blocked,
     }
     const code = shown.samhitaCode || ''

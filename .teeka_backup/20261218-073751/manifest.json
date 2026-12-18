@@ -1,0 +1,8 @@
+{
+ "files": [
+  "pdf-import/pdf_import.py",
+  "review-app/lib/pdfdrafts.js",
+  "review-app/src/PdfReview.jsx",
+  "review-app/src/MyImports.jsx"
+ ]
+}

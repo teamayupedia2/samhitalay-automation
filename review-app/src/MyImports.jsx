@@ -40,7 +40,7 @@ function Job({j, onContinue, busy, onAttach, onPublish}) {
   const complete = total > 0 && done >= total
   const pct = total ? Math.round((done / total) * 100) : null
   const stuck = ['queued', 'downloading'].includes(j.status) && Date.now() - new Date(j.updatedAt || j.requestedAt) > 15 * 60000
-  const canContinue = ['waiting', 'reading', 'error', 'needs-map', 'queued', 'ready'].includes(j.status)      // ready: run the dry run again
+  const canContinue = ['waiting', 'reading', 'error', 'needs-map', 'queued', 'ready', 'pushed'].includes(j.status)      // ready: run the dry run again
   const cmt = j.kind === 'commentary'
   return (
     <div className="card">
@@ -96,7 +96,7 @@ function Job({j, onContinue, busy, onAttach, onPublish}) {
         {j.sourceUrl && <a href={j.sourceUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">📄 Open the PDF</button></a>}
         {j.lastRunUrl && <a href={j.lastRunUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">Run log</button></a>}
         {cmt && j.status === 'ready' && j.matched > 0 && <button type="button" disabled={busy === j.slug} onClick={() => onAttach(j.slug)}>{busy === j.slug ? 'Starting…' : 'Attach to Sanity'}</button>}
-        {canContinue && <button type="button" className="alt" disabled={busy === j.slug} onClick={() => onContinue(j.slug)}>{busy === j.slug ? 'Starting…' : j.status === 'ready' ? 'Check the matches again' : 'Run again / continue'}</button>}
+        {canContinue && <button type="button" className="alt" disabled={busy === j.slug} onClick={() => onContinue(j.slug)}>{busy === j.slug ? 'Starting…' : j.status === 'ready' ? 'Check the matches again' : j.status === 'pushed' ? 'Rebuild chapters' : 'Run again / continue'}</button>}
         {!cmt && j.chDraft > 0 && j.code && <button type="button" disabled={busy === j.slug} onClick={() => onPublish(j.slug)}>{busy === j.slug ? 'Publishing…' : `Publish ${j.chDraft} draft${j.chDraft === 1 ? '' : 's'} now`}</button>}
         {j.sourceKind === 'upload' && <small className="muted">uploaded file</small>}
       </p>

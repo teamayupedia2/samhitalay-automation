@@ -835,6 +835,19 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
     auto_n = 0
     nocomm = no_commentary()
     follows = bool(BOOK.get("tikaFollowsVerse")) or BOOK.get("mode") == "commentary"
+    if not follows and not nocomm:
+        # Some books print the commentary right after its verse WITHOUT a closing number (e.g. a Kannada tika after each verse).
+        # When almost all commentary blocks of the book have no number, each one belongs to the verse printed just before it.
+        t_all = t_free = 0
+        for pj_ in pages:
+            for raw_ in json.loads(pj_.read_text(encoding="utf-8")).get("blocks", []):
+                b_ = _normalise_block(raw_)
+                if b_["kind"] == "tika":
+                    t_all += 1
+                    t_free += 1 if (b_.get("number") is None and not raw_.get("startsMidBlock")) else 0
+        if t_all >= 5 and t_free / t_all >= 0.8:
+            follows = True
+            issues.append(f"commentary blocks have no verse numbers ({t_free} of {t_all}): each is attached to the verse printed before it")
 
     def next_free(n: int) -> int:
         while any(c["chapter"] == n and c["verses"] for c in chapters):

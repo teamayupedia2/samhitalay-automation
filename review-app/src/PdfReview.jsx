@@ -372,9 +372,17 @@ function AllTab({api, post}) {
   const [busy, setBusy] = useState(false)
   const [log, setLog] = useState([])
   const [msg, setMsg] = useState('')
+  const [fBook, setFBook] = useState('')              // filters of the left list
+  const [fWhat, setFWhat] = useState('all')
+  const [fQ, setFQ] = useState('')
   const load = () => api('/api/pdf/all').then(setBooks).catch((e) => setMsg(e.message))
   useEffect(() => { load() }, [])
   const all = (books || []).flatMap((b) => b.chapters)
+  const okWhat = (c) => fWhat === 'notika' ? c.noTika > 0 : fWhat === 'tika' ? c.units > 0 && !c.noTika : fWhat === 'flagged' ? c.flagged > 0
+    : fWhat === 'draft' ? c.state !== 'published' : fWhat === 'published' ? c.state === 'published' : true
+  const okQ = (c) => !fQ.trim() || `${c.title} ${c.chapterName} ${c.chapter}`.toLowerCase().includes(fQ.trim().toLowerCase())
+  const shownBooks = (books || []).filter((b) => !fBook || b.code === fBook).map((b) => ({...b, shown: b.chapters.filter((c) => okWhat(c) && okQ(c))})).filter((b) => b.shown.length)
+  const shownAll = shownBooks.flatMap((b) => b.shown)
   const canPick = (c) => c.state !== 'published' && !c.empty && (!c.blocked || incl)
   const emptyDrafts = all.filter((c) => c.state !== 'published' && c.empty)
   const toggle = (id) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n })
@@ -418,12 +426,26 @@ function AllTab({api, post}) {
           <b>All imported chapters</b><br />
           <small>{books ? `${all.length} chapters · ${all.filter((c) => c.state !== 'published').length} are drafts` : '…'}</small>
           <div className="chips">
-            <button className="alt" disabled={busy} onClick={() => pick(all)}>Select all drafts</button>
+            <button className="alt" disabled={busy} onClick={() => pick(shownAll)}>Select all shown drafts</button>
             <button className="alt" disabled={busy || !sel.size} onClick={() => setSel(new Set())}>Select none</button>
           </div>
           <label><small><input type="checkbox" checked={incl} onChange={(e) => { setIncl(e.target.checked); if (!e.target.checked) setSel(new Set()) }} /> Also replace chapters that are already published and approved/edited</small></label>
           <button className="ok" style={{width: '100%', marginTop: 8}} disabled={busy || !nSel} onClick={() => publish()}>{busy ? 'Working…' : `Publish selected (${nSel})`}</button>
           {emptyDrafts.length > 0 && <button className="alt" style={{width: '100%', marginTop: 6}} disabled={busy} onClick={discard}>Discard {emptyDrafts.length} empty draft(s)</button>}
+        </div>
+        <div className="card">
+          <b>Filter</b>
+          <select value={fBook} onChange={(e) => setFBook(e.target.value)} style={{width: '100%', margin: '6px 0'}}>
+            <option value="">All books ({(books || []).length})</option>
+            {(books || []).map((b) => <option key={b.code} value={b.code}>{b.en}{b.sa ? ` · ${b.sa}` : ''} ({b.chapters.length})</option>)}
+          </select>
+          <input value={fQ} onChange={(e) => setFQ(e.target.value)} placeholder="Search chapter name or number" style={{width: '100%'}} />
+          <div className="chips">
+            {[['all', 'All'], ['notika', 'Teeka missing'], ['tika', 'Teeka complete'], ['flagged', 'Flagged'], ['draft', 'Drafts'], ['published', 'Published']].map(([k, l]) => (
+              <button key={k} type="button" className={'chip' + (fWhat === k ? ' on' : '')} onClick={() => setFWhat(k)}>{l}</button>
+            ))}
+          </div>
+          <small>{shownAll.length} of {all.length} chapters shown</small>
         </div>
         {log.length > 0 && (
           <div className="card"><b>Result</b> <small>{log.filter((r) => r.ok).length} done · {log.filter((r) => !r.ok).length} not done</small>
@@ -431,20 +453,20 @@ function AllTab({api, post}) {
           </div>
         )}
         {msg && !data && <div className="card">{msg}</div>}
-        {(books || []).map((b) => (
+        {shownBooks.map((b) => (
           <div key={b.code} className="card">
             <div className="book">{b.en}{b.sa ? ` · ${b.sa}` : ''}</div>
-            <small>{b.chapters.length} chapters · {b.units} verses · {b.flagged} flagged · {b.drafts} drafts</small>
+            <small>{b.chapters.length} chapters · {b.units} verses · {b.flagged} flagged · {b.chapters.reduce((n, c) => n + (c.noTika || 0), 0)} no teeka · {b.drafts} drafts</small>
             <div className="chips">
-              <button className="alt" disabled={busy} onClick={() => pick(b.chapters)}>Select this book's drafts</button>
+              <button className="alt" disabled={busy} onClick={() => pick(b.shown)}>Select this book's drafts</button>
             </div>
-            {b.chapters.map((c) => (
+            {b.shown.map((c) => (
               <div key={c.id} className={'item' + (cur?.id === c.id ? ' on' : '')} style={{display: 'flex', gap: 8, alignItems: 'flex-start'}}>
                 <input type="checkbox" style={{marginTop: 4}} disabled={busy || !canPick(c)} checked={sel.has(c.id)} onChange={() => toggle(c.id)}
                   title={c.state === 'published' ? 'Already published' : c.empty ? 'No verses in this draft' : c.blocked && !incl ? `Not selectable: published version ${c.blocked}` : ''} />
                 <div style={{flex: 1}} onClick={() => open(c)}>
                   {name(c)}<br />
-                  <small>{c.units} verses · {c.flagged} flagged · {STATE[c.state]}{c.state !== 'draft' && c.status ? ` · ${c.status}` : ''}</small>
+                  <small>{c.units} verses · {c.flagged} flagged{c.noTika ? ` · ${c.noTika} no teeka` : ''} · {STATE[c.state]}{c.state !== 'draft' && c.status ? ` · ${c.status}` : ''}</small>
                   {c.empty && <><br /><small>no verses found</small></>}
                   {c.blocked && <><br /><small>published version {c.blocked}</small></>}
                 </div>
