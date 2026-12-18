@@ -954,6 +954,10 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                     # heading seen but the number was not read: it is the next adhyaya after the current one
                     n = next_free(ch["chapter"] + 1); note = "number-guessed"
                     issues.append(f"p{pno}: chapter title without number, numbered {n} (check): {text}")
+                if n is None and ch is None:
+                    # the FIRST heading of the book has no number although a later one has: do not throw its verses away as front matter
+                    n = next_free(1); note = "number-guessed"
+                    issues.append(f"p{pno}: first chapter title without number, numbered {n} (check): {text}")
                 if n is None:
                     issues.append(f"p{pno}: chapter title without number: {text}"); continue
                 if ch is not None and n == ch["chapter"] and (not ch["verses"] or text.strip(" ।") == ch["chapterName"]):
@@ -1364,6 +1368,22 @@ def push(chapters_dir: Path, commit: bool, force: bool, draft: bool, only: set[i
             if old and old.get("pdfImport") and not any((v.get("pdfMeta") or {}).get("editedBy") for v in old.get("verses") or []):
                 sanity.mutate([{"delete": {"id": "drafts." + doc["_id"]}}])
                 print(f"removed the older draft of {doc['_id']}")
+    # chapters of this book that an older import wrote and the latest build no longer has (e.g. a duplicate "Adhyaya 25"): remove them,
+    # but never anything a reviewer touched, and never after a partial import
+    partial = only or BOOK.get("firstPage") or BOOK.get("lastPage") or BOOK.get("mode") == "commentary" or BOOK.get("sthanaFixed")
+    if commit and not draft and not partial:
+        try:                                           # best effort: a problem here must never fail the push itself
+            built = {BOOK["docId"].format(ch=json.loads(f.read_text(encoding="utf-8"))["chapter"]) for f in files}
+            olds = sanity.query('*[_type=="chapter" && samhitaCode==$c && defined(pdfImport) && pdfImport.reviewStatus=="unreviewed" && !(_id in path("drafts.**"))]'
+                                '{_id, sthana, "edited": count(verses[defined(pdfMeta.editedBy)]), "enriched": count(verses[defined(sandhiviccheda) || defined(anvaya)])}',
+                                {"c": BOOK["samhitaCode"]}) or []
+            for old in olds:
+                if old["_id"] in built or old.get("edited") or old.get("enriched") or (old.get("sthana") or None) != (BOOK.get("sthana") or None):
+                    continue
+                sanity.mutate([{"delete": {"id": old["_id"]}}, {"delete": {"id": "drafts." + old["_id"]}}])
+                print(f"removed {old['_id']}: an older import chapter that is not in the latest build")
+        except Exception as e:
+            print(f"could not check for older chapters ({str(e)[:100]}); nothing was removed")
 
 
 

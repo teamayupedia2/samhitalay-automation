@@ -1,0 +1,169 @@
+=== JOB  [{"book": "Sahastrayogam", "chapters": 22, "flaggedVerses": 364, "language": "Kannada", "message": "", "pagesRead": 266, "pagesTotal": 266, "status": "pushed", "verses": 512}]
+
+=== OCR PAGES in Sanity: 0
+block kinds: 
+kind x script (script of the text AS STORED; Kannada text labelled mula/other is stored converted to Devanagari):
+tika blocks without number: 0 of 0
+
+=== BLOCKS of PDF pages 10-13 (kind | number | script | length | start of text)
+
+=== CHAPTERS in Sanity: 26
+DRAFT  drafts.chapter-SAHASTRAYOGAM-01            verses= 143 without teeka= 143  कषाययोगगळु
+DRAFT  drafts.chapter-SAHASTRAYOGAM-02            verses=   6 without teeka=   5  घृत योगगळु:
+live   chapter-SAHASTRAYOGAM-03                   verses=   1 without teeka=   1  ३ ने वाराह्यादि कृत
+live   chapter-SAHASTRAYOGAM-04                   verses=   2 without teeka=   1  वृषघृत
+live   chapter-SAHASTRAYOGAM-05                   verses=   6 without teeka=   2  निगुंड्यादि घृत
+live   chapter-SAHASTRAYOGAM-06                   verses=  14 without teeka=   9  ॥ बस्त्यामयांतक घृतम् ॥
+live   chapter-SAHASTRAYOGAM-07                   verses=  20 without teeka=  14  पुनर्नवाधि घृत
+live   chapter-SAHASTRAYOGAM-08                   verses=   1 without teeka=   0  जीवंत्यादि घृत
+live   chapter-SAHASTRAYOGAM-09                   verses=   1 without teeka=   0  ॥ त्रिफलादि घृतम् ॥
+live   chapter-SAHASTRAYOGAM-10                   verses=  45 without teeka=  26  ॥ क्षीरिद्रुमादिघृतम् ॥
+live   chapter-SAHASTRAYOGAM-11                   verses=  40 without teeka=   9  ॥ अथ तैलप्रकरणम् ॥
+live   chapter-SAHASTRAYOGAM-12                   verses=  52 without teeka=  22  ॥ तिंत्रिणीस्वरसादि तैलम् ॥
+live   chapter-SAHASTRAYOGAM-13                   verses=  33 without teeka=  20  ॥ अथ चूर्णप्रकरणम् ॥
+live   chapter-SAHASTRAYOGAM-14                   verses=  10 without teeka=   5  ॥ पुष्यनुगं चूर्णम् ॥
+live   chapter-SAHASTRAYOGAM-15                   verses=  52 without teeka=  31  गुटिकायोग प्रकरणवु.
+live   chapter-SAHASTRAYOGAM-16                   verses=  14 without teeka=  12  ॥ अथ अवलेह कल्पनाः ॥
+live   chapter-SAHASTRAYOGAM-17                   verses=  35 without teeka=  24  कूष्मांडावलेह
+live   chapter-SAHASTRAYOGAM-18                   verses=  17 without teeka=   0  ॥ अथ धाराकल्प प्रकरणम् ॥
+live   chapter-SAHASTRAYOGAM-19                   verses=  45 without teeka=  23  Adhyaya 19
+live   chapter-SAHASTRAYOGAM-20                   verses=  12 without teeka=   2  ॥ स्नेहपाकपरिभाषा ॥
+live   chapter-SAHASTRAYOGAM-21                   verses=   3 without teeka=   2  Adhyaya 21
+live   chapter-SAHASTRAYOGAM-22                   verses=   2 without teeka=   1  ॥ अवलेह परिभाषा ॥
+live   chapter-SAHASTRAYOGAM-23                   verses=  16 without teeka=   2  ॥ अथ आसवारिष्ट परिभाषा ॥
+live   chapter-SAHASTRAYOGAM-24                   verses=  91 without teeka=  47  Adhyaya 24
+live   chapter-SAHASTRAYOGAM-25                   verses=  93 without teeka=  48  Adhyaya 25
+DRAFT  drafts.chapter-SAHASTRAYOGAM-25            verses=  57 without teeka=  56  Adhyaya 25
+
+=== first verses WITHOUT teeka in each live chapter (verse no | pdf pages | flags | start of the verse text)
+-- chapter-SAHASTRAYOGAM-03  (1 without)
+   38    | p[65] | ['sequence-gap', 'missing-tika'] | ॥
+वृषघृतम् ॥
+समूलपत्रांकुरपल्लवस्य वृषस्य सिद्धं स
+-- chapter-SAHASTRAYOGAM-04  (1 without)
+   41    | p[66] | ['missing-tika'] | ॥
+निगुंड्यादिघृतम् ॥
+निगुंडीपत्रनिर्यासे साधितं का
+-- chapter-SAHASTRAYOGAM-05  (2 without)
+   42    | p[67] | ['sequence-gap', 'missing-tika'] | ॥
+दशांगघृतम् ॥
+चिरीबिल्वविऽङ्गवह्विहिंस्रा ।
+त्रिफ
+   54    | p[69] | ['sequence-gap', 'missing-tika'] | दार्वीबलागोक्षुरपुष्पपर्णी ।
+मायुरीकाकौटजवल्कलैश्च
+-- chapter-SAHASTRAYOGAM-06  (9 without)
+   60    | p[72] | ['meter-31-of-32', 'sequence-gap', 'missing-tika'] | दार्वीमधूकमत्स्याक्षिपत्माराणभेदकैः । बृहत्पंचमतीद
+   61    | p[72] | ['missing-tika'] | कपोतवङ्गेश्वरकं वसुकं शिग्रुवालकम् । वाराही धरणं द
+   62    | p[72] | ['missing-tika'] | पृथक् त्रिफ़लिकं क्षुण्णं सर्वतुल्यं तु गोक्षुरम् ।
+   63    | p[72] | ['missing-tika'] | प्राक्षिप्य सर्पिषः प्रस्थं दत्वा क्षीरं चरीरसम् ।
+   64    | p[72] | ['odd-akshara', 'meter-33-of-32', 'missing-tika'] | कूर्मांडोर्वारुकजलं स्नेहद्विगुणिातं पृथक् । द्रव्
+   65    | p[72] | ['odd-akshara', 'meter-33-of-32', 'missing-tika'] | परूषकोत्पल तुटीमधूकाहिमदाहरुभिः । त्रिफ़लापिप्पलीका
+-- chapter-SAHASTRAYOGAM-07  (14 without)
+   91    | p[78] | ['sequence-gap', 'missing-tika'] | स्फोट्याभुजङ्गमादाय स्वरसं यन्त्रपीडितम् ॥
+९० ॥
+चत
+   97    | p[80] | ['sequence-gap', 'missing-tika'] | वशाविशालाभद्रैलादेवदार्वेलवालुकैः ।द्विसारिबाद्विर
+   98    | p[80] | ['meter-31-of-32', 'missing-tika'] | बृहतीकृष्णमंजिष्ठानागकेशरदाडिमैः ।वेळ्तालीसपत्रैला
+   99    | p[80] | ['missing-tika'] | मदंतीपद्मकाहिमैः कंर्णाशैः सर्पिषः पचेत् ।प्रस्थं 
+   100   | p[80] | ['missing-tika'] | पांडौ कुष्ठे विषे शोपे मेहे मोहे ज्वरे गरे ।अरेतस्
+   101   | p[80] | ['missing-tika'] | अमेधंसि स्थलद्वाचि स्मृतिकामेऽल्पवाचके ।ब्रह्मप्रा
+-- chapter-SAHASTRAYOGAM-10  (26 without)
+   136   | p[88] | ['sequence-gap', 'missing-tika'] | एतानि समभागानि कल्कं दृषदि पेषितम् । नवनीतं पचेत्प
+   144   | p[90] | ['meter-33-of-32', 'missing-tika'] | त्रिफला लक्ष्मणानंता समङ्गा सारिवा वचा । ब्राह्मी 
+   145   | p[90] | ['missing-tika'] | सहदेवी रवेर्वल्ली पयस्या गिरिमल्लिका । तोयकुंभे पच
+   146   | p[90] | ['meter-33-of-32', 'missing-tika'] | तेन कौंती वचा कुष्ठकृष्णासैंधवसर्पपैः । निरुकूसुरु
+   147   | p[90] | ['missing-tika'] | पुष्ययोगे घृतप्रस्थं सहेमशकलं शृतम् । पानाभ्यंजनभो
+   155   | p[93] | ['missing-tika'] | द्विपञ्चमूलत्रिफलाद्विनिशाकुटजत्वचः । सप्तपर्णमपाम
+-- chapter-SAHASTRAYOGAM-11  (9 without)
+   1     | p[102] | ['missing-tika'] | बलामूलकषायस्य भागाः षट् पयसस्तथा । यवकोलकुलत्हानां
+   2     | p[102] | ['missing-tika'] | निष्काथभागो भागश्च तैलस्य च चतुर्दश । द्विमेदादारु
+   3     | p[102] | ['meter-31-of-32', 'missing-tika'] | सारिवाकुष्ठगरजीवकर्षभसैंधवैः । कालानुसार्यशैलेयवचा
+   4     | p[102] | ['meter-33-of-32', 'missing-tika'] | अश्वगंधावरीक्षीरशुक्लायष्टीवरारसैः । शताह्वासूर्पप
+   5     | p[102] | ['meter-31-of-32', 'missing-tika'] | पक्वं मृदृग्निना तैलं सर्ववाताविकारजित् । सूतिकाबा
+   9     | p[104] | ['sequence-gap', 'missing-tika'] | ॥
+क्षीरबलातैलम् ॥
+बलामूलात्पञ्चפּलं क्षीरपिष्टं च 
+-- chapter-SAHASTRAYOGAM-12  (22 without)
+   90    | p[124] | ['missing-tika'] | ॥
+सहचरादि तैलम् ॥
+समूलशाखस्य सहाचरस्य । तुलां समेत
+   102   | p[127] | ['missing-tika'] | ॥
+नागरादि तलम् ॥
+नागरस्य तुले द्वे तु स्यातुलाचित्
+   116   | p[130] | ['sequence-gap', 'missing-tika'] | एको भागो बलाघात्योर्गूञ्च्यास्तु तदर्थकम् । उशीरस्
+   130   | p[135] | ['missing-tika'] | अंकोलबीजमरिचकुष्ठैः कल्कीकृतैर्भिषक् । पचेत् बकुलप
+   132   | p[135] | ['sequence-gap', 'missing-tika'] | नीलीनिंगुंडिकाऽमंगदुर्घुररजस्सिथा ॥
+कोशातकी च चिञ्
+   135   | p[136] | ['missing-tika'] | ॥
+निर्गुंडीरजन्यादि तैलम् ॥
+निर्गुंडीरजनाविश्वस्तृ
+-- chapter-SAHASTRAYOGAM-13  (20 without)
+   1     | p[145] | ['missing-tika'] | त्रिफला रजनीयुग्मं कंटकारीयुगं शठी । त्रिकटु ग्रंथ
+   2     | p[145] | ['missing-tika'] | कटुका पर्पटो सुस्तं त्रायमाणा च बालकम् । निंबः पुष
+   3     | p[145] | ['missing-tika'] | यवानींद्रयवो साङ्गी शिग्रुबीजं सुराष्ट्रजा । वचा त
+   4     | p[145] | ['missing-tika'] | शालिपर्णी पृष्टपर्णी विडङ्गं तगरं तथा । चित्रको दे
+   5     | p[145] | ['meter-31-of-32', 'missing-tika'] | जीवकर्षभौ चैव लवङ्गं वंशलोचना । पुंडरीकं च काकोली 
+   6     | p[145] | ['meter-31-of-32', 'missing-tika'] | तालोसपत्रं च तथास्रभाग.नि चूर्णयेत् । सर्वचूर्णस्य
+-- chapter-SAHASTRAYOGAM-14  (5 without)
+   64    | p[161] | ['sequence-gap', 'missing-tika'] | यवानी हपुषा धान्यं शतपुष्पोपकुञ्चिका
+   65    | p[161] | ['missing-tika'] | कारवी पिप्पलीमूलमजगंधा शटी वचा ।
+चित्रकं जीरकं व्य
+   67    | p[161] | ['sequence-gap', 'missing-tika'] | द्वौ क्षारों पौष्करं मूलं कुष्ठं लवणपञ्चकम् ।
+विडङ
+   70    | p[161] | ['sequence-gap', 'missing-tika'] | तक्रणोदरिभिः पेये गुल्मिभिर्बदरांभसा ॥
+६८ ॥
+आनद्धव
+   81    | p[164] | ['sequence-gap', 'missing-tika'] | भूनिब कटुका मुस्ता न्यूषणेन्द्रयवान् समानाम् । द्व
+-- chapter-SAHASTRAYOGAM-15  (31 without)
+   3     | p[169] | ['missing-tika'] | सूतं गंधं विषं तुल्यं धूर्तबीजं त्रिभिः समम् । चतु
+   6     | p[171] | ['missing-tika'] | रसस्य द्विगुणं गंधं गंधतुल्यं तु टङ्कणम् । रसतुल्य
+   7     | p[171] | ['missing-tika'] | कफले दंतिबीजश्च प्रत्येकं मरिचान्वितम् । ज्वरांकुश
+   8     | p[171] | ['missing-tika'] | शुद्धसूतं विषं गंधं धूर्तबीजात्रिभिस्समम् । चतुर्ण
+   10    | p[172] | ['missing-tika'] | हिंगुलं मूषिकाभानं चतुष्कं मानतः क्रमात् । मर्देयि
+   12    | p[172] | ['missing-tika'] | अमृतं चैकनिष्क च तत्समं कणचूर्णितम् । तयोहिंगुञ्जा
+-- chapter-SAHASTRAYOGAM-16  (12 without)
+   6     | p[191] | ['missing-tika'] | पाट्लारुणिकाइमर्यबिल्वारुळकगोक्षुराः । पण्यौ बृहत्
+   7     | p[191] | ['missing-tika'] | बला भूम्यामली वासा ऋद्धिजर्विंतिका शठी । जीवकर्षभक
+   8     | p[191] | ['missing-tika'] | मुद्गपर्णी माषपर्णी विदारी च पुनर्नवा । काकोल्यौ क
+   9     | p[191] | ['missing-tika'] | एकैकं यलसमानी स्थूलचूर्णितमौषधम् । एकीकृय बृहत्पात
+   10    | p[191] | ['missing-tika'] | पचेद्रोणजले क्षिप्त्वा ग्राह्यमष्टांशशेषितम् । ततस
+   11    | p[191] | ['missing-tika'] | दृढहस्तेन संपिड्य क्षिप्त्वा तत्र ततो घृतम् । पलसप
+-- chapter-SAHASTRAYOGAM-17  (24 without)
+   39    | p[197] | ['missing-tika'] | वाराही मधुकं द्राक्ष्वा वाजिगंधा सुरद्रुमम् । आळकं
+   40    | p[197] | ['missing-tika'] | उशीरं चंदनं भागीं भिक्षुमैलैयगोक्षुरम् । विदारीतिल
+   41    | p[197] | ['missing-tika'] | द्विद्रोणे सलिले क्वाथे शृते पादावशेषिते । त्रिंशत
+   42    | p[197] | ['missing-tika'] | इक्षुधात्रीवरीरंभाकूष्मांडस्वरसान्वितम् । दर्ब्यां
+   43    | p[197] | ['missing-tika'] | एलालवङ्गपत्रं च नागकेसरधान्यकैः । तालीसं मधुकं सेव
+   44    | p[197] | ['missing-tika'] | जातीफलं शिलाभूतं सुरदारुफलत्रयैः । अपामार्गफलं व्य
+-- chapter-SAHASTRAYOGAM-19  (23 without)
+   1     | p[227] | ['missing-tika'] | न मानेन विना युक्तिर्द्रव्याणां जायते क्वचित् । अत
+   2     | p[227] | ['meter-31-of-32', 'missing-tika'] | यवोऽष्टसर्षपैः प्रोक्तो गञ्जा स्यात्तच्चतुष्टयम् ।
+   3     | p[227] | ['missing-tika'] | गाशैश्चतुर्भिः शाणःस्याद्धरणं तन्निगद्यते । टङ्कः 
+   4     | p[227] | ['missing-tika'] | क्षुद्रको वटकश्चैव द्वङ्क्षणः स निगद्यते । कोलद्वय
+   5     | p[227] | ['missing-tika'] | अक्षः पिचुः पाणितलं किंचित्पाणिश्च तिंदुकम् । बिडा
+   6     | p[227] | ['missing-tika'] | करमध्ये हंसपदं सुवर्ण कवडग्रहः । उदुंबरं च पर्यायै
+-- chapter-SAHASTRAYOGAM-20  (2 without)
+   6     | p[241] | ['missing-tika'] | क्वाथ्यादष्टगुणं वारि, पादस्थं स्याच्चतुर्गुणम् । 
+   12    | p[243] | ['missing-tika'] | पत्रकंदलताचर्ममूलं वीर्यं विमुञ्चति । एकद्वित्रिचत
+-- chapter-SAHASTRAYOGAM-21  (2 without)
+   1     | p[245] | ['missing-tika'] | वटकाश्चाथ कथ्यन्ते तन्नाम गुटिका वटी । मोदको वटकः 
+   2     | p[245] | ['meter-33-of-32', 'missing-tika'] | लेहवत्साध्यते वह्नौ गुडो वा शर्कराऽथवा । गुग्गुलुर
+-- chapter-SAHASTRAYOGAM-22  (1 without)
+   1     | p[246] | ['meter-30-of-32', 'missing-tika'] | क्वाथादीनां पुनः पाकाद्वत्वं सा रसक्रिया । सोऽवलेह
+-- chapter-SAHASTRAYOGAM-23  (2 without)
+   1     | p[247] | ['missing-tika'] | द्रवेषु चिरकालस्थं द्रव्यं यत्संहितं भवेत् । आसवार
+   2     | p[247] | ['meter-30-of-32', 'missing-tika'] | यदपक्वौषधांभुय्यं सिद्धं मद्यं स आसवः । अरिष्टः क्
+-- chapter-SAHASTRAYOGAM-24  (47 without)
+   1     | p[254] | ['meter-31-of-32', 'missing-tika'] | मत्स्याजीर्णेषु सर्वेषु निर्गुण्डीस्वरसं पिबेत् । 
+   2     | p[254] | ['meter-33-of-32', 'missing-tika'] | पलाजीर्णे पटोलस्य कलकः छागे प्रशस्यते । मद्याजीर्ण
+   3     | p[254] | ['missing-tika'] | तैलाजीर्णे च पिण्याकं दध्न्थाजीर्णे च शर्करम् । जल
+   4     | p[254] | ['missing-tika'] | शुद्धशुठीकषायं वा क्षौद्राजीर्णे जलं पिबेत् । सिता
+   5     | p[254] | ['missing-tika'] | पिष्टाजीर्णे चोष्णजलं तक्रजीर्णे महौषधम् । पृथुकान
+   6     | p[254] | ['missing-tika'] | मोचाजीर्णे तु लवणं चोचाजीर्णे महौषधम् । वृश्चिकाळ्
+-- chapter-SAHASTRAYOGAM-25  (48 without)
+   1     | p[254] | ['meter-31-of-32', 'missing-tika'] | मत्स्याजीर्णेषु सर्वेषु निर्गुण्डीस्वरसं पिबेत् । 
+   2     | p[254] | ['meter-33-of-32', 'missing-tika'] | पलाजीर्णे पटोलस्य कलकः छागे प्रशस्यते । मद्याजीर्ण
+   3     | p[254] | ['missing-tika'] | तैलाजीर्णे च पिण्याकं दध्न्थाजीर्णे च शर्करम् । जल
+   4     | p[254] | ['missing-tika'] | शुद्धशुठीकषायं वा क्षौद्राजीर्णे जलं पिबेत् । सिता
+   5     | p[254] | ['missing-tika'] | पिष्टाजीर्णे चोष्णजलं तक्रजीर्णे महौषधम् । पृथुकान
+   6     | p[254] | ['missing-tika'] | मोचाजीर्णे तु लवणं चोचाजीर्णे महौषधम् । वृश्चिकाळ्
