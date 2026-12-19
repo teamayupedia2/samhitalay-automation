@@ -152,58 +152,6 @@ async function publishDrafts(env, slug, skip) {
   return {ok: true, code, published, cleaned, skipped, remaining}
 }
 
-// ---- publish drafts: drafts.<id> -> published <id> (used by the "Publish drafts" button in My imports) ----
-async function sanityQueryP(env, query, params) {
-  const r = await fetch(`${sanityBase(env)}/query/${ds(env)}`, {
-    method: 'POST', headers: {Authorization: `Bearer ${env.SANITY_TOKEN}`, 'Content-Type': 'application/json'}, body: JSON.stringify({query, params: params || {}}),
-  })
-  if (!r.ok) throw new Error(`Sanity ${r.status}: ${(await r.text()).slice(0, 200)}`)
-  return (await r.json()).result
-}
-
-const DRAFTS_Q = '*[_type == "chapter" && samhitaCode == $c && _id in path("drafts.**") && defined(pdfImport) && !(_id in $skip)]'
-
-// Publishes as many drafts of one book as fit in ~15 s. The page calls this again until `remaining` is 0.
-async function publishDrafts(env, slug, skip) {
-  const t0 = Date.now()
-  const code = await sanityQueryP(env, '*[_id == $id][0].code', {id: `pdfImportJob-${slug}`})
-  if (!code) throw new Error('This book has no code yet, so its chapters cannot be found.')
-  skip = Array.isArray(skip) ? skip.slice(0, 500) : []
-  let published = 0
-  const skipped = []
-  for (let round = 0; round < 10 && Date.now() - t0 < 15000; round++) {
-    const drafts = await sanityQueryP(env, DRAFTS_Q + '[0...3]', {c: code, skip})
-    if (!drafts?.length) break
-    const pubIds = drafts.map((d) => d._id.replace(/^drafts\./, ''))
-    const existing = Object.fromEntries((await sanityQueryP(env, '*[_id in $ids]', {ids: pubIds}) || []).map((x) => [x._id, x]))
-    const muts = []
-    let bytes = 0
-    for (const d of drafts) {
-      const pid = d._id.replace(/^drafts\./, ''), st = d.pdfImport?.reviewStatus, ex = existing[pid]
-      let why = ''
-      if (st && st !== 'unreviewed') why = `review status is ${st}`
-      else if (ex) {
-        const vs = ex.verses || []
-        if (!ex.pdfImport) why = 'a published chapter that is not from a PDF import already exists'
-        else if (ex.pdfImport.reviewStatus !== 'unreviewed') why = `the published copy is ${ex.pdfImport.reviewStatus}`
-        else if (vs.some((v) => v.sandhiviccheda || v.anvaya)) why = 'the published copy already has sandhi/anvaya added'
-        else if (vs.some((v) => v.pdfMeta?.editedBy)) why = 'a reviewer edited the published copy'
-      }
-      if (why) { skip.push(d._id); skipped.push({id: d._id, why: `${d.samhitaCode} ch ${d.chapter}: ${why}`}); continue }
-      const doc = {...d, _id: pid}
-      delete doc._rev; delete doc._createdAt; delete doc._updatedAt
-      const size = JSON.stringify(doc).length
-      if (muts.length && bytes + size > 1500000) break                 // keep every transaction small; the rest comes in the next round
-      bytes += size
-      muts.push({createOrReplace: doc}, {delete: {id: d._id}})
-      published++
-    }
-    if (muts.length) await sanityMutate(env, muts)
-  }
-  const remaining = await sanityQueryP(env, `count(${DRAFTS_Q})`, {c: code, skip})
-  return {ok: true, code, published, skipped, remaining}
-}
-
 export async function onRequest({request, env, data}) {
   const url = new URL(request.url)
   const path = url.pathname.replace(/\/+$/, '')
