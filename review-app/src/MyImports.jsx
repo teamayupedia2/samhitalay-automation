@@ -154,36 +154,6 @@ export default function MyImports({api, post}) {
   }
   const draftTotal = (jobs || []).filter((j) => j.kind !== 'commentary' && j.code).reduce((a, j) => a + (j.chDraft || 0), 0)
 
-  // publishes the drafts of one book (or of all books). The server does a few chapters per call; we call again until none are left.
-  const publishBook = async (slug, quiet = false) => {
-    const j = jobs?.find((x) => x.slug === slug)
-    if (!quiet && !window.confirm(`Publish ${j?.chDraft || 'all'} draft chapter(s) of "${j?.book || j?.name || slug}" now? They go live in Sanity and the draft copies are removed. Chapters already approved or edited are not touched.`)) return
-    setBusy(slug); if (!quiet) setNote('')
-    let skip = [], pub = 0, left = 1, guard = 0
-    const why = []
-    try {
-      while (left > 0 && guard++ < 300) {
-        const r = await post('/api/import/publish', {slug, skip})
-        pub += r.published || 0
-        for (const s of r.skipped || []) { skip.push(s.id); why.push(s.why) }
-        left = r.remaining || 0
-        setNote(`${j?.book || slug}: ${pub} published${left ? `, ${left} to go…` : ''}`)
-        if (!r.published && !(r.skipped || []).length) break      // no progress: stop instead of looping
-      }
-      setNote(`${j?.book || slug}: ${pub} chapter(s) published.${why.length ? ` Skipped ${why.length}: ${why.slice(0, 3).join('; ')}${why.length > 3 ? '…' : ''}` : ''}`)
-    } catch (e) { setNote(`${j?.book || slug}: ${e.message}`) }
-    setBusy(''); load()
-    return pub
-  }
-  const publishAll = async () => {
-    const list = (jobs || []).filter((j) => j.kind !== 'commentary' && j.chDraft > 0 && j.code)
-    if (!window.confirm(`Publish the drafts of ${list.length} book(s) (${list.reduce((a, j) => a + j.chDraft, 0)} chapters) now?`)) return
-    let total = 0
-    for (const j of list) total += (await publishBook(j.slug, true)) || 0
-    setNote(`Done: ${total} chapter(s) published in ${list.length} book(s).`)
-  }
-  const draftTotal = (jobs || []).filter((j) => j.kind !== 'commentary' && j.code).reduce((a, j) => a + (j.chDraft || 0), 0)
-
   const total = jobs?.length || 0
   const finished = jobs?.filter((j) => ['pushed', 'attached'].includes(j.status)).length || 0
   return (
