@@ -1,0 +1,5 @@
+{
+ "files": [
+  "pdf-import/tests/test_auto.py"
+ ]
+}
