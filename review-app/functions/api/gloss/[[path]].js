@@ -73,6 +73,12 @@ function filterConds(sp, status, q) {
   if (agent === 'ok') conds.push('agent.verdict == "ok"')
   else if (agent === 'check') conds.push('agent.verdict in ["check", "fix", "reject"]')
   else if (agent === 'none') conds.push('!defined(agent.verdict)')
+  const cmin = Math.min(Math.max(parseInt(sp.get('cmin'), 10) || 0, 0), 100)           // agent confidence range in % (0-100 = no filter)
+  const cmax = Math.min(Math.max(sp.get('cmax') === null || sp.get('cmax') === '' ? 100 : (parseInt(sp.get('cmax'), 10) || 0), 0), 100)
+  if (cmin > 0 || cmax < 100) {
+    conds.push('defined(agent.confidence) && agent.confidence >= $cmin && agent.confidence <= $cmax')
+    params.cmin = cmin / 100; params.cmax = cmax / 100 + 0.00001
+  }
   const kosha = String(sp.get('kosha') || '').slice(0, 120)
   if (kosha === '_none') conds.push('!defined(kosha)')
   else if (kosha) { conds.push('kosha == $k'); params.k = kosha }
@@ -220,7 +226,7 @@ export async function onRequest({request, env, data}) {
       }
       if (b.action === 'decide-filter' && (to === 'approved' || to === 'rejected')) {   // everything the filters match (To review only), 200 per call
         const f = b.filter || {}
-        const sp = new URLSearchParams({kosha: f.kosha || '', kind: f.kind || '', pos: f.pos || '', agent: f.agent || '', linga: f.linga || '', quality: f.quality || '', skipnl: f.skipnl ? '1' : ''})
+        const sp = new URLSearchParams({kosha: f.kosha || '', kind: f.kind || '', pos: f.pos || '', agent: f.agent || '', linga: f.linga || '', quality: f.quality || '', cmin: String(f.cmin || 0), cmax: String(f.cmax === undefined ? 100 : f.cmax), skipnl: f.skipnl ? '1' : ''})
         const {conds, params} = filterConds(sp, 'pending', dev(f.q))
         const rows = await query(env, `*[${conds.join(' && ')}][0...200]{_id, _rev}`, params)
         const now = new Date().toISOString()
