@@ -1,0 +1,46 @@
+name: Import a text book
+
+# Imports a DIGITAL text edition (txt files, one per adhyaya) as a book. Put the files in pdf-import/texts/<folder>/ first.
+# Default = preview only (report + preview files in the artifact). "apply" really sends it to Sanity.
+on:
+  workflow_dispatch:
+    inputs:
+      folder: {description: "Folder under pdf-import/texts/", default: "AH"}
+      code: {description: "Book code", default: "AH"}
+      sthana: {description: "Leave EMPTY: sthana and adhyaya are read from each file's colophon. Only set it if all files are one sthana", default: ""}
+      name: {description: "Book name", default: "Ashtanga Hridayam"}
+      apply: {description: "Really send to Sanity (otherwise preview only)", type: boolean, default: false}
+      draft: {description: "Send as drafts", type: boolean, default: false}
+      replace: {description: "Replace chapters that already exist (edited/reviewed ones are still kept)", type: boolean, default: false}
+
+concurrency:
+  group: import-text
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
+      SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r pdf-import/requirements.txt
+      - name: Import
+        working-directory: pdf-import
+        env:
+          FOLDER: "texts/${{ inputs.folder }}"
+          CODE: "${{ inputs.code }}"
+          STHANA_ARG: "${{ inputs.sthana && format('--sthana {0}', inputs.sthana) || '' }}"
+          NAME: "${{ inputs.name }}"
+          APPLY: "${{ inputs.apply && '--apply' || '' }}"
+          DRAFT: "${{ inputs.draft && '--draft' || '' }}"
+          REPLACE: "${{ inputs.replace && '--replace' || '' }}"
+          CACHE_DIR: "${{ github.workspace }}/.text_out"
+        run: python import_text_book.py "$FOLDER" --code "$CODE" $STHANA_ARG --name "$NAME" --out "$CACHE_DIR/out" $APPLY $DRAFT $REPLACE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: text-import-report, path: .text_out/out/, if-no-files-found: ignore}
