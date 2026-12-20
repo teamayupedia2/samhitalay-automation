@@ -2242,6 +2242,103 @@ def _pilot_msg(n: int) -> str:
             f"pdf-import/settings.env and press Rebuild chapters. ") if n else ""
 
 
+# --------------------------------------------------------------------------------------------
+# OCR backup: the GitHub cache is deleted after 7 days without use, so every book's page reads are also kept in Sanity
+# as one downloadable zip (file asset) + one `pdfOcrBackup` document. restore_ocr() refills an empty cache from it.
+# Switch off: PDF_OCR_BACKUP=off
+# --------------------------------------------------------------------------------------------
+def _ocr_ready() -> bool:
+    return (os.environ.get("PDF_OCR_BACKUP", "on").lower() != "off"
+            and bool(os.environ.get("SANITY_PROJECT_ID") and os.environ.get("SANITY_TOKEN")))
+
+
+def _ocr_doc_id(name: str) -> str:
+    return "ocr-backup-" + re.sub(r"[^A-Za-z0-9_-]", "-", name)
+
+
+def backup_ocr(name: str, pages_dir: Path) -> None:
+    if not _ocr_ready():
+        return
+    try:
+        import zipfile
+        out = pages_dir.parent
+        files = sorted(pages_dir.glob("p*.json"), key=lambda p: int(p.stem[1:]))
+        if not files:
+            return
+        extra = [out / f for f in ("front.json", "archive.json") if (out / f).exists()]
+        h = hashlib.sha1()
+        for f in files + extra:
+            h.update(f.name.encode()); h.update(f.read_bytes())
+        digest = h.hexdigest()
+        sanity = Sanity()
+        doc_id = _ocr_doc_id(name)
+        old = sanity.get(doc_id)
+        if old and old.get("digest") == digest:
+            return                                              # nothing changed since the last backup
+        if old and int(old.get("pages") or 0) > len(files):
+            print(f"[{name}] OCR backup NOT replaced: the backup holds {old.get('pages')} pages, this cache only {len(files)}")
+            return
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for f in files:
+                z.write(f, f"pages/{f.name}")
+            for f in extra:
+                z.write(f, f.name)
+        now = dt.datetime.now(dt.timezone.utc).replace(microsecond=0)
+        slug = re.sub(r"[^A-Za-z0-9_-]", "-", name)
+        res = sanity.r.post(f"https://{sanity.pid}.api.sanity.io/{sanity.API}/assets/files/{sanity.ds}",
+                            params={"filename": f"ocr-{slug}-{now.strftime('%Y%m%d-%H%M')}.zip"}, data=buf.getvalue(),
+                            headers={"Content-Type": "application/zip"}, timeout=600)
+        if res.status_code >= 400:
+            raise RuntimeError(f"file upload {res.status_code}: {res.text[:200]}")
+        asset = res.json()["document"]
+        sanity.replace({"_id": doc_id, "_type": "pdfOcrBackup", "book": name, "samhitaCode": BOOK.get("samhitaCode"),
+                        "pages": len(files), "digest": digest, "updatedAt": now.isoformat().replace("+00:00", "Z"),
+                        "fileUrl": asset.get("url"), "sizeKB": round(len(buf.getvalue()) / 1024),
+                        "file": {"_type": "file", "asset": {"_type": "reference", "_ref": asset["_id"]}}})
+        try:                                                    # best effort: the previous zip is no longer needed
+            oldref = ((old or {}).get("file") or {}).get("asset", {}).get("_ref")
+            if oldref and oldref != asset["_id"]:
+                sanity.mutate([{"delete": {"id": oldref}}])
+        except Exception:
+            pass
+        print(f"[{name}] OCR backup: {len(files)} pages, {round(len(buf.getvalue()) / 1024)} KB -> {asset.get('url')}")
+    except (Exception, SystemExit) as e:
+        print(f"[{name}] OCR backup skipped ({str(e)[:120]})")
+
+
+def restore_ocr(name: str, pages_dir: Path) -> int:
+    """Refill an empty / partial cache from the Sanity backup. Never overwrites a page that is already in the cache."""
+    if not _ocr_ready():
+        return 0
+    try:
+        import zipfile
+        have = {p.name for p in pages_dir.glob("p*.json")}
+        sanity = Sanity()
+        doc = sanity.get(_ocr_doc_id(name))
+        if not doc or not doc.get("fileUrl") or len(have) >= int(doc.get("pages") or 0):
+            return 0
+        res = sanity.r.get(doc["fileUrl"], timeout=600)
+        res.raise_for_status()
+        n = 0
+        with zipfile.ZipFile(io.BytesIO(res.content)) as z:
+            for info in z.namelist():
+                base = Path(info).name                          # never trust paths inside the zip
+                if info.startswith("pages/") and base.startswith("p") and base.endswith(".json"):
+                    target = pages_dir / base
+                elif info in ("front.json", "archive.json"):
+                    target = pages_dir.parent / base
+                else:
+                    continue
+                if not target.exists():
+                    target.write_bytes(z.read(info)); n += target.parent == pages_dir
+        print(f"[{name}] OCR cache was incomplete: {n} page read(s) restored from the Sanity backup (no AI quota used)")
+        return n
+    except (Exception, SystemExit) as e:
+        print(f"[{name}] OCR restore skipped ({str(e)[:120]})")
+        return 0
+
+
 def auto(args) -> int:
     mode = os.environ.get("AUTO_PUSH", "draft").lower()
     cap = int(os.environ.get("PDF_MAX_PAGES_PER_RUN", "0"))
@@ -2270,6 +2367,7 @@ def auto(args) -> int:
         if not BOOK.get("inCatalog", True):
             print(f"[{name}] note: {BOOK['samhitaCode']} is not in structure.ts; add it there so the Studio and site list it")
         split_pdf(pdf, pages_dir, int(BOOK.get("firstPage") or 1), int(BOOK["lastPage"]) if BOOK.get("lastPage") else None)
+        restore_ocr(name, pages_dir)
         reuse_pages(name, pages_dir)
         pull_manual_pages(pages_dir)
         report_job(name, "reading", pagesRead=_counts(name)[0], pagesTotal=_counts(name)[1], message="")
@@ -2285,6 +2383,7 @@ def auto(args) -> int:
         remaining -= max(0, n_read); gained += max(0, n_read)
         row.update(done=done, total=total)
         print(f"[{name}] OCR {done}/{total} pages")
+        backup_ocr(name, pages_dir)
         if force_map:
             try: publish_pages(name, pages_dir)
             except Exception as e: print(f"[{name}] map tool: pages not sent ({str(e)[:120]})")
@@ -2296,6 +2395,7 @@ def auto(args) -> int:
         if os.environ.get("PDF_RETRY", "on").lower() != "off":
             tried, kept = retry_flagged(pages_dir, out, pool, args.model, int(os.environ.get("PDF_RETRY_MAX_PAGES", "40")))
             row["retry"] = f"{tried} ({kept})"
+            backup_ocr(name, pages_dir)
         if BOOK.get("mode") == "commentary":                 # attach to chapters that already exist; see commentary_step
             problems += commentary_step(name, pages_dir, out, done, total, row)
             continue

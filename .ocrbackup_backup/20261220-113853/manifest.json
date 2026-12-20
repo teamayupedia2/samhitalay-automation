@@ -1,0 +1,6 @@
+{
+ "files": [
+  "pdf-import/pdf_import.py",
+  "pdf-import/settings.env"
+ ]
+}
