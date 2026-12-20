@@ -158,7 +158,7 @@ It is never part of a mula or tika block.
 - "other": anything else (book title, front matter, tables of contents, decorations, publisher notes).
 
 Rules:
-- Do NOT include the running header (the book name and chapter number repeated at the top of each page) or the page number.
+- Do NOT include the running header (the book name and chapter number repeated at the top of each page) or the page number. A short line at the very top of the page such as \"अध्यायः १ ] उत्तरस्थानम्\" next to a page number is a running header: never return it, and never return it as a chapter_title. A chapter_title is only the big heading that BEGINS a chapter (for example \"प्रथमोऽध्यायः\") with the verses of that chapter right below it.
 - Copy the text exactly as printed, in the script it is printed in. Many editions print the Sanskrit in Kannada, Telugu, Malayalam or another script instead of Devanagari: then copy it in THAT script. Never mix scripts inside one block and do not transliterate yourself (the program converts the script to Devanagari afterwards). Do not modernise, correct, or complete spellings. Keep । and ॥. Verse numbers may be in the digits of the printed script.
 - Join the printed lines of a block into continuous text. Where a word is split across lines with a hyphen, join it \
 without the hyphen. If the LAST word of the page is cut with a hyphen, keep the trailing "-".
@@ -737,6 +737,23 @@ def _chapter_number(text: str, given) -> int | None:
     return None
 
 
+# --- running headers: the line at the top of every page ("अध्यायः १ ] उत्तरस्थानम्   ५५१") is NOT a chapter title ---
+_RUN_HDR_START = re.compile(r"^\s*अध्याय[ः:]?\s*[0-9०-९]+")
+
+
+def _is_running_header(text: str, n, ch) -> bool:
+    """True when a "chapter_title" block is really the page's running header: it looks like one and it does not announce
+    the next adhyaya (current + 1) or the first adhyaya of a new sthana (1). Only inside a chapter that already has verses."""
+    if ch is None or not ch.get("verses"):
+        return False
+    t = (text or "").strip()
+    looks = bool(_RUN_HDR_START.match(t)) or "]" in t or "[" in t or any(
+        w in t for ws in _sthana_words().values() for w in ws)
+    if not looks:
+        return False
+    return n is None or n == ch["chapter"] or n not in (ch["chapter"] + 1, 1)
+
+
 # --- footnotes: the OCR step writes marks as [[N]] after the word they follow; the notes themselves are separate blocks ---
 _MARK = re.compile(r"\[\[\s*([0-9०-९]+)\s*\]\]")
 _SUPRUN = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹]+")
@@ -947,6 +964,8 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                 text = _tokenize_marks(text, pno, notes_here, marked, used_fallback, kind == "mula")
             if kind == "chapter_title":
                 n = _chapter_number(text, num)
+                if _is_running_header(text, n, ch):
+                    continue                                   # page header repeated on every page, not a new chapter
                 note = None
                 if n is None and auto_number:
                     auto_n += 1; n = auto_n
@@ -1671,6 +1690,8 @@ def split_by_sthana(pages_dir: Path, work: Path) -> list[dict]:
                 n = _chapter_number(b["text"], b.get("number"))
                 if n is None:
                     continue
+                if prev_n is not None and n == prev_n and (_RUN_HDR_START.match(b["text"].strip()) or "]" in b["text"]):
+                    continue                                  # running header, not a new chapter
                 if not forced and n == 1 and prev_n is not None and prev_n >= 2 and seen_verse:
                     cuts.append((pi, bi))
                 prev_n, seen_verse = n, False
@@ -2173,11 +2194,13 @@ def _multi_sthana_push(name: str, pdf: Path, pages_dir: Path, out: Path, built: 
         notify.send(f"📖 {BOOK['samhita']}: all {total} pages read. {flag_note}." + (f" Review: {review}" if review else ""))
         (out / "notified_ocr").write_text("1")
     try:
-        row["info"] = _info_step(name, pdf, pages_dir, out, allch, pool, model, mode)
+        row["info"] = "skipped (pilot)" if _pilot_n() else _info_step(name, pdf, pages_dir, out, allch, pool, model, mode)
     except Exception as e:
         row["info"] = f"failed: {str(e)[:80]}"; print(f"[{name}] book info failed: {e}")
     marker = out / "pushed.sha1"
     digest = hashlib.sha1("".join(f"{st}:{_digest(cdir)}" for st, cdir, _, _ in built).encode()).hexdigest()
+    if _pilot_n():
+        digest = f"pilot{_pilot_n()}-" + digest
     if mode == "off":
         print(f"[{name}] AUTO_PUSH=off: chapters are in {out}/chapters_s*, nothing sent to Sanity"); row["pushed"] = "off"
         return problems
@@ -2185,20 +2208,38 @@ def _multi_sthana_push(name: str, pdf: Path, pages_dir: Path, out: Path, built: 
         print(f"[{name}] note: re-importing rejected chapters is not done for a book with several sthanas yet; the request stays pending")
     if marker.exists() and marker.read_text().strip() == f"{mode}:{digest}":
         print(f"[{name}] already pushed ({mode}), nothing changed"); row["pushed"] = "up to date"
-        report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(allch), pushedMode=mode, message=f"Sthanas: {desc}")
+        report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(allch), pushedMode=mode, message=_pilot_msg(_pilot_n()) + f"Sthanas: {desc}")
         return problems
     try:
-        for st, cdir, _, _ in built:
+        for st, cdir, chs_, _ in built:
             with _sthana_book(st):
-                push(cdir, True, False, mode == "draft", None)
+                push(cdir, True, False, mode == "draft", _pilot_only(chs_))
     except SystemExit as e:
         print(f"[{name}] push failed: {e}"); row["pushed"] = "failed"; problems += 1
         report_job(name, "error", message=f"Push to Sanity failed: {str(e)[:150]}")
     else:
         marker.write_text(f"{mode}:{digest}"); row["pushed"] = mode
-        report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(allch), pushedMode=mode, message=f"Sthanas: {desc}")
-        notify.send(f"✅ {BOOK['samhita']}: {len(allch)} chapters in {len(built)} sthana(s) sent to Sanity ({mode})." + (f" Review: {review}" if review else ""))
+        report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(allch), pushedMode=mode, message=_pilot_msg(_pilot_n()) + f"Sthanas: {desc}")
+        notify.send(f"✅ {BOOK['samhita']}: {len(allch)} chapters in {len(built)} sthana(s) built; {('PILOT: only the first ' + str(_pilot_n()) + ' chapters of each sthana') if _pilot_n() else 'all'} sent to Sanity ({mode})." + (f" Review: {review}" if review else ""))
     return problems
+
+
+def _pilot_n() -> int:
+    """PDF_PILOT_CHAPTERS=2: send only the first 2 chapters (of each sthana) to Sanity. 0 / off / empty = send everything."""
+    v = os.environ.get("PDF_PILOT_CHAPTERS", "0").strip()
+    return int(v) if v.isdigit() else 0
+
+
+def _pilot_only(chapters: list[dict]) -> set[int] | None:
+    n = _pilot_n()
+    if not n:
+        return None
+    return set(sorted(c["chapter"] for c in chapters)[:n]) or None
+
+
+def _pilot_msg(n: int) -> str:
+    return (f"PILOT: only the first {n} chapter(s) were sent. Check them, then set PDF_PILOT_CHAPTERS=0 in "
+            f"pdf-import/settings.env and press Rebuild chapters. ") if n else ""
 
 
 def auto(args) -> int:
@@ -2284,7 +2325,9 @@ def auto(args) -> int:
         if not (out / "notified_ocr").exists():
             notify.send(f"📖 {BOOK['samhita']}: all {total} pages read. {flag_note}." + (f" Review: {review}" if review else ""))
             (out / "notified_ocr").write_text("1")
-        if BOOK.get("sthanaFixed"):                     # one sthana / page range of a bigger book: its counts must not replace the whole book's info
+        if _pilot_n():
+            row["info"] = "skipped (pilot)"
+        elif BOOK.get("sthanaFixed"):                     # one sthana / page range of a bigger book: its counts must not replace the whole book's info
             row["info"] = "skipped (one part of a bigger book)"
         else:
             try:
@@ -2292,6 +2335,9 @@ def auto(args) -> int:
             except Exception as e:
                 row["info"] = f"failed: {str(e)[:80]}"; print(f"[{name}] book info failed: {e}")
         marker, digest = out / "pushed.sha1", _digest(chapters_dir)
+        only_ch = _pilot_only(chapters)
+        if only_ch:
+            digest = f"pilot{_pilot_n()}-" + digest
         if mode == "off":
             print(f"[{name}] AUTO_PUSH=off: chapters are in {chapters_dir}, nothing sent to Sanity"); row["pushed"] = "off"
         else:
@@ -2300,17 +2346,17 @@ def auto(args) -> int:
                 (out / "redo_pending.json").write_text("{}")
             if marker.exists() and marker.read_text().strip() == f"{mode}:{digest}":
                 print(f"[{name}] already pushed ({mode}), nothing changed"); row["pushed"] = "up to date"
-                report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(chapters), pushedMode=mode, message="")
+                report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(chapters), pushedMode=mode, message=_pilot_msg(_pilot_n()))
             else:
                 try:
-                    push(chapters_dir, True, False, mode == "draft", None)
+                    push(chapters_dir, True, False, mode == "draft", only_ch)
                 except SystemExit as e:                       # one book's push problem must not stop the other books
                     print(f"[{name}] push failed: {e}"); row["pushed"] = "failed"; problems += 1
                     report_job(name, "error", message=f"Push to Sanity failed: {str(e)[:150]}")
                 else:
                     marker.write_text(f"{mode}:{digest}"); row["pushed"] = mode
-                    report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(chapters), pushedMode=mode, message="")
-                    notify.send(f"✅ {BOOK['samhita']}: {len(chapters)} chapters sent to Sanity ({mode})." + (f" Review: {review}" if review else ""))
+                    report_job(name, "pushed", pagesRead=done, pagesTotal=total, chapters=len(chapters), pushedMode=mode, message=_pilot_msg(_pilot_n()))
+                    notify.send(f"✅ {BOOK['samhita']}: {len(chapters)} chapters built, {('PILOT: only chapters ' + str(sorted(only_ch)) + ' sent') if only_ch else 'all sent'} to Sanity ({mode})." + (f" Review: {review}" if review else ""))
     if problems:
         notify.send(f"⚠️ PDF import: {problems} page(s) could not be read this run (quota or errors). The next run retries them.")
     write_summary(rows, pool)
