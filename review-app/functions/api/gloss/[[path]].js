@@ -94,6 +94,33 @@ function filterConds(sp, status, q) {
   else if (quality === 'unusable') conds.push('agent.verdict == "reject"')
   else if (quality === 'expert') conds.push('expert == true')
   else if (quality === 'guessed') conds.push('lingaGuessed == true')
+  const verdicts = String(sp.get('verdicts') || '').split(',').filter((v) => ['ok', 'check', 'fix', 'reject', 'none'].includes(v))
+  if (verdicts.length) {
+    const vc = []
+    const named = verdicts.filter((v) => v !== 'none')
+    if (named.length) { vc.push('agent.verdict in $vds'); params.vds = named }
+    if (verdicts.includes('none')) vc.push('!defined(agent.verdict)')
+    conds.push('(' + vc.join(' || ') + ')')
+  }
+  for (const m of String(sp.get('missing') || '').split(',')) {
+    if (m === 'en' || m === 'hi' || m === 'mr') conds.push(`((!defined(entry.translations.${m}) || count(entry.translations.${m}) == 0) && !defined(entry.senses[defined(translations.${m}) && count(translations.${m}) > 0][0]))`)
+    else if (m === 'refs') conds.push('!defined(entry.references[0])')
+    else if (m === 'gender') conds.push('(!defined(entry.linga) || entry.linga == "")')
+    else if (m === 'fix') conds.push('(defined(agent.fixed) && fixApplied != true)')
+  }
+  const tmin = parseInt(sp.get('tmin'), 10)
+  if (tmin > 0) { conds.push('coalesce(timesUsed, 0) >= $tmin'); params.tmin = tmin }
+  const tmaxRaw = sp.get('tmax')
+  if (tmaxRaw !== null && tmaxRaw !== '' && parseInt(tmaxRaw, 10) >= 0) { conds.push('coalesce(timesUsed, 0) <= $tmax'); params.tmax = parseInt(tmaxRaw, 10) }
+  const by = String(sp.get('by') || '').slice(0, 120)
+  if (by) { conds.push('reviewedBy == $by'); params.by = by }
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$/
+  const dFrom = sp.get('from'), dTo = sp.get('to')
+  if (dFrom && DATE_RE.test(dFrom)) { conds.push('reviewedAt >= $df'); params.df = dFrom }
+  if (dTo && DATE_RE.test(dTo)) {
+    const t = Date.parse(dTo + 'T00:00:00Z')
+    if (!isNaN(t)) { conds.push('reviewedAt < $dt'); params.dt = new Date(t + 86400000).toISOString().slice(0, 10) }
+  }
   if (sp.get('skipnl') === '1') conds.push('!' + NOGENDER)               // bulk approve leaves nouns without gender alone
   return {conds, params}
 }
@@ -101,6 +128,24 @@ const chunk = (a, n) => { const o = []; for (let i = 0; i < a.length; i += n) o.
 const decideSet = (to, who, now, reason) => to === 'approved' ? {status: 'approved', reviewedBy: who, reviewedAt: now, approvedVia: 'bulk-select'}
   : to === 'rejected' ? {status: 'rejected', reviewedBy: who, reviewedAt: now, ...(reason ? {rejectReason: String(reason).slice(0, 80)} : {})}
   : {status: 'pending', reviewedBy: who, reviewedAt: now, autoDecided: false}
+
+// ---- filter helpers (v2) ----
+const SORTS = {
+  used: 'timesUsed desc, lemma asc',
+  conf_hi: 'coalesce(agent.confidence, -1) desc, timesUsed desc, lemma asc',
+  conf_lo: 'coalesce(agent.confidence, 2) asc, timesUsed desc, lemma asc',
+  alpha: 'lemma asc',
+  recent: 'coalesce(reviewedAt, "") desc, lemma asc',
+}
+// the extra filters sent inside a bulk "filter" object -> query-string form that filterConds reads
+const addExtra = (sp, f) => {
+  for (const k of ['verdicts', 'missing', 'tmin', 'tmax', 'by', 'from', 'to']) {
+    const v = f[k]
+    if (v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length)) continue
+    sp.set(k, Array.isArray(v) ? v.join(',') : String(v))
+  }
+  return sp
+}
 
 export async function onRequest({request, env, data}) {
   const miss = ['KOSHALAYA_PROJECT_ID', 'KOSHALAYA_TOKEN'].filter((k) => !env[k])
@@ -118,7 +163,7 @@ export async function onRequest({request, env, data}) {
       const limit = Math.min(Math.max(parseInt(url.searchParams.get('limit'), 10) || 60, 20), 200)
       const offset = Math.max(parseInt(url.searchParams.get('offset'), 10) || 0, 0)
       const total = await query(env, `count(*[${conds.join(' && ')}])`, params)
-      const items = await query(env, `*[${conds.join(' && ')}] | order(timesUsed desc, lemma asc)[${offset}...${offset + limit}]{${FIELDS}}`, params)
+      const items = await query(env, `*[${conds.join(' && ')}] | order(${SORTS[url.searchParams.get('sort')] || SORTS.used})[${offset}...${offset + limit}]{${FIELDS}}`, params)
       const lemmas = [...new Set(items.map((x) => x.lemma).filter(Boolean))]
       const same = lemmas.length ? await query(env, '*[_type == "glossaryDraft" && hidden != true && lemma in $l]{_id, lemma, status, source}', {l: lemmas}) : []
       for (const it of items) it.dups = same.filter((x) => x.lemma === it.lemma && x._id !== it._id)
@@ -128,7 +173,20 @@ export async function onRequest({request, env, data}) {
         "rejected": count(*[${H} && status == "rejected"]), "exported": count(*[${H} && status == "exported"]),
         "agentOk": count(*[${P} && agent.verdict == "ok"]), "agentCheck": count(*[${P} && agent.verdict in ["check", "fix", "reject"]]),
         "agentNone": count(*[${P} && !defined(agent.verdict)])}`)
-      return json({items, counts, total, offset, limit})
+      const sp2 = new URLSearchParams(url.searchParams); sp2.delete('verdicts')                 // counts for the "Agent says" boxes: every other filter applies
+      const f2 = filterConds(sp2, status, q)
+      const sp3 = new URLSearchParams(url.searchParams); sp3.delete('cmin'); sp3.delete('cmax')   // histogram: every filter except the confidence range
+      const f3 = filterConds(sp3, status, q)
+      const bins = Array.from({length: 10}, (_, i) => `"b${i}": count(*[${f3.conds.join(' && ')} && agent.confidence >= ${(i / 10).toFixed(1)} && agent.confidence ${i === 9 ? '<=' : '<'} ${((i + 1) / 10).toFixed(1)}])`)
+      const W2 = f2.conds.join(' && ')
+      const [verdictCounts, hr, mu] = await Promise.all([
+        query(env, `{"ok": count(*[${W2} && agent.verdict == "ok"]), "check": count(*[${W2} && agent.verdict == "check"]), "fix": count(*[${W2} && agent.verdict == "fix"]), "reject": count(*[${W2} && agent.verdict == "reject"]), "none": count(*[${W2} && !defined(agent.verdict)])}`, f2.params),
+        query(env, `{${bins.join(', ')}}`, f3.params),
+        query(env, 'math::max(*[_type == "glossaryDraft" && hidden != true].timesUsed)'),
+      ])
+      const confHist = Array.from({length: 10}, (_, i) => (hr && hr['b' + i]) || 0)
+      const maxUsed = mu || 0
+      return json({items, counts, total, offset, limit, verdictCounts, confHist, maxUsed})
     }
 
     if (request.method === 'GET' && path === '/api/gloss/lookup') {
@@ -210,7 +268,7 @@ export async function onRequest({request, env, data}) {
         if (r.status in o) o[r.status]++
         m.set(key, o)
       }
-      return json({koshas: [...m.values()].sort((a, b) => b.pending - a.pending)})
+      return json({koshas: [...m.values()].sort((a, b) => b.pending - a.pending), reviewers: ((await query(env, 'array::unique(*[_type == "glossaryDraft" && defined(reviewedBy)].reviewedBy)')) || []).filter(Boolean).sort()})
     }
 
     if (request.method === 'POST' && path === '/api/gloss/bulk') {
@@ -224,9 +282,35 @@ export async function onRequest({request, env, data}) {
         for (const part of chunk(rows, 100)) await mutate(env, part.map((r) => ({patch: {id: r._id, ifRevisionID: r._rev, set: decideSet(to, data.reviewer, now, b.reason || 'bulk'), ...(to === 'pending' ? {unset: ['approvedVia', 'rejectReason']} : {})}})))
         return json({ok: true, done: rows.length, skipped: ids.length - rows.length, ids: rows.map((r) => r._id)})
       }
+      if (b.action === 'apply-fix-filter') {                  // write the agent's suggested fix into every matching draft (they stay in To review), 100 per call
+        const f = b.filter || {}
+        const sp = addExtra(new URLSearchParams({kosha: f.kosha || '', kind: f.kind || '', pos: f.pos || '', agent: f.agent || '', linga: f.linga || '', quality: f.quality || '', cmin: String(f.cmin || 0), cmax: String(f.cmax === undefined ? 100 : f.cmax)}), f)
+        const {conds, params} = filterConds(sp, 'pending', dev(f.q))
+        conds.push('defined(agent.fixed)', 'fixApplied != true')
+        const rows = await query(env, `*[${conds.join(' && ')}][0...100]{_id, _rev, entry, "fx": agent.fixed}`, params)
+        const now = new Date().toISOString()
+        const muts = []
+        for (const r of rows) {
+          const fx = r.fx || {}
+          const set = {fixApplied: true, fixAppliedAt: now, editedBy: data.reviewer, fixPrev: {pos: r.entry?.pos || null, linga: r.entry?.linga || null, translations: r.entry?.translations || {}}}
+          const unset = []
+          if (fx.pos && POS.includes(fx.pos)) set['entry.pos'] = fx.pos
+          if (fx.linga !== undefined && (fx.linga === '' || LINGA.includes(fx.linga))) { set['entry.linga'] = fx.linga; if (fx.linga) unset.push('lingaGuessed') }
+          if (fx.translations && typeof fx.translations === 'object') {
+            const tr = {}
+            for (const [k, v] of Object.entries(fx.translations)) if (LANG_RE.test(k)) { const m = meanings(list(v)); if (m.length) tr[k] = m }
+            if (Object.keys(tr).length) set['entry.translations'] = tr
+          }
+          muts.push({patch: {id: r._id, ifRevisionID: r._rev, set, ...(unset.length ? {unset} : {})}})
+        }
+        for (const part of chunk(muts, 100)) await mutate(env, part)
+        const remaining = await query(env, `count(*[${conds.join(' && ')}])`, params)
+        return json({ok: true, done: rows.length, remaining})
+      }
       if (b.action === 'decide-filter' && (to === 'approved' || to === 'rejected')) {   // everything the filters match (To review only), 200 per call
         const f = b.filter || {}
         const sp = new URLSearchParams({kosha: f.kosha || '', kind: f.kind || '', pos: f.pos || '', agent: f.agent || '', linga: f.linga || '', quality: f.quality || '', cmin: String(f.cmin || 0), cmax: String(f.cmax === undefined ? 100 : f.cmax), skipnl: f.skipnl ? '1' : ''})
+        addExtra(sp, f)
         const {conds, params} = filterConds(sp, 'pending', dev(f.q))
         const rows = await query(env, `*[${conds.join(' && ')}][0...200]{_id, _rev}`, params)
         const now = new Date().toISOString()

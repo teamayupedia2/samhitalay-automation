@@ -95,7 +95,7 @@ function AgentBox({d, editable, onUseFix}) {
 }
 
 // Amazon-style two-handle bar: keep only drafts whose agent confidence lies between lo% and hi% (0-100 = no filter)
-function ConfidenceBar({lo, hi, setLo, setHi}) {
+function ConfidenceBar({lo, hi, setLo, setHi, hist}) {
   const [a, setA] = useState(lo), [b, setB] = useState(hi)               // follow the handles live, apply when let go
   useEffect(() => { setA(lo); setB(hi) }, [lo, hi])
   const commit = () => { setLo(Math.min(a, b)); setHi(Math.max(a, b)) }
@@ -105,6 +105,15 @@ function ConfidenceBar({lo, hi, setLo, setHi}) {
     <div style={{marginTop: 8}}>
       <style>{`.cbar input[type=range]::-webkit-slider-thumb{pointer-events:auto;cursor:pointer}.cbar input[type=range]::-moz-range-thumb{pointer-events:auto;cursor:pointer}`}</style>
       <small><b>Agent confidence</b> {L}% – {H}%{L === 0 && H === 100 ? ' (all, including drafts the agent has not checked)' : ' (only drafts the agent has scored)'}</small>
+      {hist && hist.length === 10 && (() => {
+        const mx = Math.max(1, ...hist)
+        return (
+          <div style={{display: 'flex', alignItems: 'flex-end', gap: 2, height: 36, maxWidth: 420, marginTop: 4}}>
+            {hist.map((n, i) => <div key={i} title={`${i * 10}–${i === 9 ? 100 : (i + 1) * 10}%: ${n} drafts (click to filter)`} onClick={() => { setLo(i * 10); setHi(i === 9 ? 100 : (i + 1) * 10) }}
+              style={{flex: 1, cursor: 'pointer', borderRadius: '2px 2px 0 0', height: Math.max(2, Math.round(34 * n / mx)), background: i * 10 >= L && i * 10 < Math.max(H, L + 1) ? '#e47911' : '#d5d9d9'}} />)}
+          </div>
+        )
+      })()}
       <div className="cbar" style={{position: 'relative', height: 22, maxWidth: 420, marginTop: 4}}>
         <div style={{position: 'absolute', top: 9, left: 0, right: 0, height: 4, background: '#d5d9d9', borderRadius: 2}} />
         <div style={{position: 'absolute', top: 9, height: 4, background: '#e47911', borderRadius: 2, left: L + '%', width: (H - L) + '%'}} />
@@ -117,6 +126,39 @@ function ConfidenceBar({lo, hi, setLo, setHi}) {
       <small>Quick: </small>
       {[['Under 70%', 0, 70], ['70–89%', 70, 89], ['90–100%', 90, 100]].map(([t, x, y]) => <button key={t} className="alt" onClick={() => { setLo(x); setHi(y) }}>{t}</button>)}{' '}
       {(lo > 0 || hi < 100) && <button className="alt" onClick={() => { setLo(0); setHi(100) }}>Reset</button>}
+    </div>
+  )
+}
+
+// ---- v2 filters: URL memory, option lists, range bar ----
+const urlGet = (k, d) => { try { const v = new URLSearchParams(location.search).get('g_' + k); return v === null ? d : v } catch (e) { return d } }
+const X0 = {sort: '', verdicts: [], missing: [], tmin: 0, tmax: '', by: '', from: '', to: ''}
+const VERDICT_OPTS = [['ok', 'Looks right'], ['check', 'Please check'], ['fix', 'Suggests a fix'], ['reject', 'Probably not usable'], ['none', 'Not checked yet']]
+const MISSING_OPTS = [['en', 'No English'], ['hi', 'No Hindi'], ['mr', 'No Marathi'], ['refs', 'No references'], ['gender', 'No gender'], ['fix', 'Agent fix ready']]
+const SORT_OPTS = [['', 'Most used first'], ['conf_hi', 'Confidence: high → low'], ['conf_lo', 'Confidence: low → high'], ['alpha', 'A → Z'], ['recent', 'Recently reviewed']]
+
+// two-handle bar for a count (times used). hi === '' means "no upper limit"
+function RangeBar({label, unit, max, lo, hi, setLo, setHi}) {
+  const h0 = hi === '' ? max : Math.min(Number(hi), max)
+  const [a, setA] = useState(lo), [b, setB] = useState(h0)
+  useEffect(() => { setA(lo); setB(hi === '' ? max : Math.min(Number(hi), max)) }, [lo, hi, max])
+  const commit = () => { const x = Math.min(a, b), y = Math.max(a, b); setLo(x); setHi(y >= max ? '' : y) }
+  const L = Math.min(a, b), H = Math.max(a, b)
+  const pct = (v) => (max ? (v / max) * 100 : 0)
+  const thumb = {position: 'absolute', left: 0, width: '100%', top: 0, height: 22, margin: 0, background: 'none', pointerEvents: 'none', WebkitAppearance: 'none', appearance: 'none'}
+  return (
+    <div style={{marginTop: 8}}>
+      <style>{`.rbar input[type=range]::-webkit-slider-thumb{pointer-events:auto;cursor:pointer}.rbar input[type=range]::-moz-range-thumb{pointer-events:auto;cursor:pointer}`}</style>
+      <small><b>{label}</b> {L}{unit} – {H >= max ? 'any' : H + unit}</small>
+      <div className="rbar" style={{position: 'relative', height: 22, maxWidth: 420, marginTop: 4}}>
+        <div style={{position: 'absolute', top: 9, left: 0, right: 0, height: 4, background: '#d5d9d9', borderRadius: 2}} />
+        <div style={{position: 'absolute', top: 9, height: 4, background: '#e47911', borderRadius: 2, left: pct(L) + '%', width: (pct(H) - pct(L)) + '%'}} />
+        <input type="range" min="0" max={max} step="1" value={a} aria-label={label + ' lowest'} style={thumb}
+          onChange={(x) => setA(Number(x.target.value))} onMouseUp={commit} onTouchEnd={commit} onKeyUp={commit} />
+        <input type="range" min="0" max={max} step="1" value={b} aria-label={label + ' highest'} style={thumb}
+          onChange={(x) => setB(Number(x.target.value))} onMouseUp={commit} onTouchEnd={commit} onKeyUp={commit} />
+      </div>
+      <div style={{maxWidth: 420, display: 'flex', justifyContent: 'space-between'}}><small>0</small><small>{max}</small></div>
     </div>
   )
 }
@@ -256,8 +298,8 @@ function Draft({d, status, onDone, api, post, onFind, picked, onPick, focused, o
 }
 
 export default function GlossaryReview({api, post}) {
-  const [status, setStatus] = useState('pending')
-  const [agent, setAgent] = useState('')
+  const [status, setStatus] = useState(() => urlGet('status', 'pending'))
+  const [agent, setAgent] = useState(() => urlGet('agent', ''))
   const [q, setQ] = useState('')           // the word being searched (applies to every status)
   const [qInput, setQInput] = useState('')
   const [data, setData] = useState(null)
@@ -265,13 +307,19 @@ export default function GlossaryReview({api, post}) {
   const [err, setErr] = useState('')
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
-  const [kosha, setKosha] = useState('')
-  const [kind, setKind] = useState('')
-  const [pos, setPos] = useState('')
-  const [linga, setLinga] = useState('')   // '' any | 'none' no gender set | masculine / feminine / neuter / any
-  const [quality, setQuality] = useState('')   // '' | nomeaning | unusable | expert
-  const [cmin, setCmin] = useState(0)          // agent confidence filter, % (0-100 = off)
-  const [cmax, setCmax] = useState(100)
+  const [kosha, setKosha] = useState(() => urlGet('kosha', ''))
+  const [kind, setKind] = useState(() => urlGet('kind', ''))
+  const [pos, setPos] = useState(() => urlGet('pos', ''))
+  const [linga, setLinga] = useState(() => urlGet('linga', ''))   // '' any | 'none' no gender set | masculine / feminine / neuter / any
+  const [quality, setQuality] = useState(() => urlGet('quality', ''))   // '' | nomeaning | unusable | expert
+  const [cmin, setCmin] = useState(() => Math.min(Math.max(Number(urlGet('cmin', 0)) || 0, 0), 100))          // agent confidence filter, % (0-100 = off)
+  const [cmax, setCmax] = useState(() => { const v = urlGet('cmax', ''); return v === '' ? 100 : Math.min(Math.max(Number(v) || 0, 0), 100) })
+  const [xf, setXf] = useState(() => ({...X0, sort: urlGet('sort', ''), verdicts: urlGet('verdicts', '').split(',').filter(Boolean), missing: urlGet('missing', '').split(',').filter(Boolean), tmin: Number(urlGet('tmin', 0)) || 0, tmax: urlGet('tmax', ''), by: urlGet('by', ''), from: urlGet('from', ''), to: urlGet('to', '')}))
+  const setX = (p) => setXf((o) => ({...o, ...p}))
+  const [reviewers, setReviewers] = useState([])
+  const [maxUsed, setMaxUsed] = useState(10)
+  const [hist, setHist] = useState(null)
+  const [vc, setVc] = useState(null)
   const [skipNl, setSkipNl] = useState(true)   // bulk approve leaves nouns without gender alone
   const [cur, setCur] = useState(0)            // the card the keys J / K / A / R / G / E act on
   const [spot, setSpot] = useState(false)      // spot check of random approved drafts
@@ -288,13 +336,47 @@ export default function GlossaryReview({api, post}) {
   const [sel, setSel] = useState(() => new Set())
   const shown = q ? 'all' : status
   const filterQs = `${kosha ? `&kosha=${encodeURIComponent(kosha)}` : ''}${kind ? `&kind=${kind}` : ''}${pos ? `&pos=${pos}` : ''}${linga ? `&linga=${linga}` : ''}${quality ? `&quality=${quality}` : ''}${cmin > 0 ? `&cmin=${cmin}` : ''}${cmax < 100 ? `&cmax=${cmax}` : ''}`
+  const xQs = `${xf.sort ? `&sort=${xf.sort}` : ''}${xf.verdicts.length ? `&verdicts=${xf.verdicts.join(',')}` : ''}${xf.missing.length ? `&missing=${xf.missing.join(',')}` : ''}${xf.tmin > 0 ? `&tmin=${xf.tmin}` : ''}${xf.tmax !== '' ? `&tmax=${xf.tmax}` : ''}${xf.by ? `&by=${encodeURIComponent(xf.by)}` : ''}${xf.from ? `&from=${xf.from}` : ''}${xf.to ? `&to=${xf.to}` : ''}`
+  const VLAB = Object.fromEntries(VERDICT_OPTS), MLAB = Object.fromEntries(MISSING_OPTS)
+  const chips = [                                              // every active filter as a removable chip
+    kosha && {label: 'Book: ' + ((facets.find((f) => f.kosha === kosha) || {}).source || kosha), clear: () => setKosha('')},
+    kind && {label: kind === 'new' ? 'New terms only' : 'Additions only', clear: () => setKind('')},
+    pos && {label: 'Part of speech: ' + pos, clear: () => setPos('')},
+    linga && {label: 'Gender: ' + (linga === 'none' ? 'none yet' : linga), clear: () => setLinga('')},
+    quality && {label: 'Quality: ' + quality, clear: () => setQuality('')},
+    (cmin > 0 || cmax < 100) && {label: `Confidence ${cmin}–${cmax}%`, clear: () => { setCmin(0); setCmax(100) }},
+    ...xf.verdicts.map((v) => ({label: 'Agent: ' + VLAB[v], clear: () => setX({verdicts: xf.verdicts.filter((y) => y !== v)})})),
+    ...xf.missing.map((m) => ({label: MLAB[m], clear: () => setX({missing: xf.missing.filter((y) => y !== m)})})),
+    (xf.tmin > 0 || xf.tmax !== '') && {label: `Used ${xf.tmin}–${xf.tmax === '' ? 'any' : xf.tmax}×`, clear: () => setX({tmin: 0, tmax: ''})},
+    xf.by && {label: 'Reviewer: ' + xf.by, clear: () => setX({by: ''})},
+    (xf.from || xf.to) && {label: `Reviewed ${xf.from || '…'} → ${xf.to || '…'}`, clear: () => setX({from: '', to: ''})},
+  ].filter(Boolean)
+  const copyLink = () => { try { navigator.clipboard.writeText(location.href); setMsg('Link to these filters copied.') } catch (e) { setMsg('Copy the address bar instead.') } }
   const load = () => {
     setData(null); setErr('')
     setSel(new Set())
-    api(spot ? '/api/gloss/spotcheck?n=20' : `/api/gloss/list?status=${shown}&limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}${!q && status === 'pending' && agent ? `&agent=${agent}` : ''}${filterQs}`).then((r) => { setData(r); setCur(0) }).catch((x) => setErr(x.message))
+    api(spot ? '/api/gloss/spotcheck?n=20' : `/api/gloss/list?status=${shown}&limit=${limit}${q ? `&q=${encodeURIComponent(q)}` : ''}${!q && status === 'pending' && agent ? `&agent=${agent}` : ''}${filterQs}${xQs}`).then((r) => { setData(r); setCur(0); if (r && r.maxUsed !== undefined) { setMaxUsed(r.maxUsed || 10); setHist(r.confHist || null); setVc(r.verdictCounts || null) } }).catch((x) => setErr(x.message))
   }
-  useEffect(load, [status, agent, q, kosha, kind, pos, linga, quality, cmin, cmax, spot, limit])
-  useEffect(() => { api('/api/gloss/facets').then((r) => setFacets(r.koshas || [])).catch(() => {}) }, [])
+  useEffect(load, [status, agent, q, kosha, kind, pos, linga, quality, cmin, cmax, xf, spot, limit])
+  useEffect(() => {                                           // keep the filters in the address bar: refresh-safe, bookmarkable, shareable
+    const keys = ['status', 'agent', 'kosha', 'kind', 'pos', 'linga', 'quality', 'cmin', 'cmax', 'sort', 'verdicts', 'missing', 'tmin', 'tmax', 'by', 'from', 'to']
+    const vals = {status: status === 'pending' ? '' : status, agent, kosha, kind, pos, linga, quality, cmin: cmin > 0 ? cmin : '', cmax: cmax < 100 ? cmax : '', sort: xf.sort, verdicts: xf.verdicts.join(','), missing: xf.missing.join(','), tmin: xf.tmin > 0 ? xf.tmin : '', tmax: xf.tmax, by: xf.by, from: xf.from, to: xf.to}
+    try {
+      const p = new URLSearchParams(location.search)
+      keys.forEach((k) => p.delete('g_' + k))
+      keys.forEach((k) => { if (vals[k] !== '' && vals[k] !== undefined && vals[k] !== null) p.set('g_' + k, String(vals[k])) })
+      p.set('tab', 'gloss')
+      history.replaceState(null, '', location.pathname + '?' + p.toString() + location.hash)
+    } catch (e) { /* address bar not available */ }
+  }, [status, agent, kosha, kind, pos, linga, quality, cmin, cmax, xf])
+  useEffect(() => () => {                                     // leaving the Glossary tab: clean the address bar
+    try {
+      const p = new URLSearchParams(location.search)
+      Array.from(p.keys()).filter((k) => k.startsWith('g_') || k === 'tab').forEach((k) => p.delete(k))
+      history.replaceState(null, '', location.pathname + (p.toString() ? '?' + p.toString() : '') + location.hash)
+    } catch (e) { /* ignore */ }
+  }, [])
+  useEffect(() => { api('/api/gloss/facets').then((r) => { setFacets(r.koshas || []); setReviewers(r.reviewers || []) }).catch(() => {}) }, [])
   useEffect(() => {                                           // keyboard: J / K move between the cards
     const onKey = (ev) => {
       if (ev.ctrlKey || ev.metaKey || ev.altKey) return
@@ -322,15 +404,29 @@ export default function GlossaryReview({api, post}) {
   }
   const bulkFilter = async (to) => {
     const n = data?.total || 0
-    if (!window.confirm(`${to === 'approve' ? 'Approve' : 'Reject'} ALL ${n} drafts of this list (every page, not only the ones shown)?\nFilters now: ${[kosha && koshaName(kosha), kind, pos, linga && `gender: ${linga}`, agent, (cmin > 0 || cmax < 100) && `agent confidence ${cmin}%–${cmax}%`].filter(Boolean).join(', ') || 'none'}.`)) return
+    if (!window.confirm(`${to === 'approve' ? 'Approve' : 'Reject'} ALL ${n} drafts of this list (every page, not only the ones shown)?\nFilters now: ${chips.map((x) => x.label).filter(Boolean).join(', ') || 'none'}.`)) return
     setBusy(true); setMsg('')
     try {
       let total = 0, left = 1, all = []
       while (left > 0) {
-        const r = await post('/api/gloss/bulk', {action: 'decide-filter', to, filter: {kosha, kind, pos, linga, quality, cmin, cmax, skipnl: to === 'approve' && skipNl, agent, q}}); total += r.done; all.push(...(r.ids || [])); left = r.done ? r.remaining : 0
+        const r = await post('/api/gloss/bulk', {action: 'decide-filter', to, filter: {kosha, kind, pos, linga, quality, cmin, cmax, ...xf, skipnl: to === 'approve' && skipNl, agent, q}}); total += r.done; all.push(...(r.ids || [])); left = r.done ? r.remaining : 0
         setMsg(`${total} ${to === 'approve' ? 'approved' : 'rejected'}${left ? `, ${left} to go…` : '.'}`)
       }
       remember(to, all)
+      load()
+    } catch (x) { setMsg(x.message) }
+    setBusy(false)
+  }
+  const applyFixes = async () => {
+    if (!window.confirm('Write the agent’s suggested fix into every draft of this list that has one (every page)?\nThe drafts STAY in To review, so you still check and approve them. Only the part of speech, gender and meanings the agent proposed are changed (the old values are kept inside the draft as “fixPrev”).')) return
+    setBusy(true); setMsg('')
+    try {
+      let total = 0, left = 1
+      while (left > 0) {
+        const r = await post('/api/gloss/bulk', {action: 'apply-fix-filter', filter: {kosha, kind, pos, linga, quality, cmin, cmax, ...xf, agent, q}})
+        total += r.done; left = r.done ? r.remaining : 0
+        setMsg(`${total} fixes written${left ? `, ${left} to go…` : '.'}`)
+      }
       load()
     } catch (x) { setMsg(x.message) }
     setBusy(false)
@@ -368,12 +464,12 @@ export default function GlossaryReview({api, post}) {
     const p = presets[Number(i)]
     if (!p) return
     setQ(''); setQInput(''); setSpot(false)
-    setStatus(p.status || 'pending'); setAgent(p.agent || ''); setKosha(p.kosha || ''); setKind(p.kind || ''); setPos(p.pos || ''); setLinga(p.linga || ''); setQuality(p.quality || ''); setCmin(p.cmin || 0); setCmax(p.cmax === undefined ? 100 : p.cmax)
+    setStatus(p.status || 'pending'); setAgent(p.agent || ''); setKosha(p.kosha || ''); setKind(p.kind || ''); setPos(p.pos || ''); setLinga(p.linga || ''); setQuality(p.quality || ''); setCmin(p.cmin || 0); setCmax(p.cmax === undefined ? 100 : p.cmax); setXf({...X0, ...(p.xf || {})})
   }
   const savePreset = () => {
     const name = window.prompt('Name for the filters now set (book, new/additions, part of speech, gender, quality, agent):')
     if (!name || !name.trim()) return
-    const next = [...presets.filter((p) => p.name !== name.trim()), {name: name.trim(), status, agent, kosha, kind, pos, linga, quality, cmin, cmax}]
+    const next = [...presets.filter((p) => p.name !== name.trim()), {name: name.trim(), status, agent, kosha, kind, pos, linga, quality, cmin, cmax, xf}]
     setPresets(next); writePresets(next)
   }
   const removePreset = () => {
@@ -452,9 +548,44 @@ export default function GlossaryReview({api, post}) {
           <select value={linga} onChange={(x) => setLinga(x.target.value)}><option value="">Any gender</option><option value="none">No gender yet</option>{LINGA.filter(Boolean).map((l) => <option key={l} value={l}>{l}</option>)}</select>{' '}
           <select value={quality} onChange={(x) => setQuality(x.target.value)}><option value="">Any quality</option><option value="nomeaning">No meanings yet</option><option value="unusable">Agent: probably not usable</option><option value="expert">Marked “needs expert”</option><option value="guessed">Gender guessed, to check</option></select>{' '}
           <select value={limit} onChange={(x) => setLimit(Number(x.target.value))}>{[60, 100, 200].map((n) => <option key={n} value={n}>{n} per page</option>)}</select>
-          {(kosha || kind || pos || linga || quality || cmin > 0 || cmax < 100) && <> <button className="alt" onClick={() => { setKosha(''); setKind(''); setPos(''); setLinga(''); setQuality(''); setCmin(0); setCmax(100) }}>Clear filters</button></>}
+          {chips.length > 0 && <> <button className="alt" onClick={() => { setKosha(''); setKind(''); setPos(''); setLinga(''); setQuality(''); setCmin(0); setCmax(100); setXf(X0) }}>Clear filters</button></>}
         </div>
-        <ConfidenceBar lo={cmin} hi={cmax} setLo={setCmin} setHi={setCmax} />
+        <ConfidenceBar lo={cmin} hi={cmax} setLo={setCmin} setHi={setCmax} hist={hist} />
+        <RangeBar label="Used in verses" unit="×" max={Math.max(10, maxUsed)} lo={xf.tmin} hi={xf.tmax} setLo={(v) => setX({tmin: v})} setHi={(v) => setX({tmax: v})} />
+        <div style={{marginTop: 8}}>
+          <small><b>Agent says</b></small>{' '}
+          {VERDICT_OPTS.map(([k, t]) => (
+            <label key={k} style={{display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', marginRight: 12}}>
+              <input type="checkbox" style={{width: 'auto', margin: 0}} checked={xf.verdicts.includes(k)} onChange={() => setX({verdicts: xf.verdicts.includes(k) ? xf.verdicts.filter((y) => y !== k) : [...xf.verdicts, k]})} />
+              <small>{t}{vc ? ` (${vc[k] || 0})` : ''}</small>
+            </label>
+          ))}
+        </div>
+        <div style={{marginTop: 6}}>
+          <small><b>Missing</b></small>{' '}
+          {MISSING_OPTS.map(([k, t]) => (
+            <label key={k} style={{display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer', marginRight: 12}}>
+              <input type="checkbox" style={{width: 'auto', margin: 0}} checked={xf.missing.includes(k)} onChange={() => setX({missing: xf.missing.includes(k) ? xf.missing.filter((y) => y !== k) : [...xf.missing, k]})} />
+              <small>{t}</small>
+            </label>
+          ))}
+        </div>
+        <div style={{marginTop: 6}}>
+          <small><b>Sort</b></small>{' '}
+          <select value={xf.sort} onChange={(x) => setX({sort: x.target.value})}>{SORT_OPTS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+          {shown !== 'pending' && <>
+            {' '}<small>Reviewer</small>{' '}
+            <select value={xf.by} onChange={(x) => setX({by: x.target.value})}><option value="">Anyone</option>{reviewers.map((r) => <option key={r} value={r}>{r}</option>)}</select>
+            {' '}<small>Reviewed from</small>{' '}<input type="date" style={{width: 'auto'}} value={xf.from} onChange={(x) => setX({from: x.target.value})} />
+            {' '}<small>to</small>{' '}<input type="date" style={{width: 'auto'}} value={xf.to} onChange={(x) => setX({to: x.target.value})} />
+          </>}
+        </div>
+        {chips.length > 0 && (
+          <div style={{marginTop: 8}}>
+            {chips.map((x, i) => <span key={i} style={{display: 'inline-block', background: '#eef1f5', border: '1px solid #cfd6df', borderRadius: 12, padding: '1px 8px', margin: '2px 4px 2px 0', fontSize: 12}}>{x.label} <b role="button" title="Remove this filter" style={{cursor: 'pointer', marginLeft: 4}} onClick={x.clear}>×</b></span>)}
+            <button className="alt" onClick={copyLink}>Copy link to these filters</button>
+          </div>
+        )}
         <div style={{marginTop: 6}}>
           <small>Presets</small>{' '}
           <select value="" onChange={(x) => applyPreset(x.target.value)}><option value="">Choose…</option>{presets.map((p, i) => <option key={i} value={i}>{p.name}</option>)}</select>{' '}
@@ -510,6 +641,7 @@ export default function GlossaryReview({api, post}) {
             <button className="alt" disabled={busy || !sel.size} onClick={() => bulkIds('reject')}>✖ Reject selected ({sel.size})</button>{' '}
             <button className="alt" disabled={busy} onClick={() => bulkFilter('approve')}>Approve all {data.total} in this list</button>{' '}
             <button className="alt" disabled={busy} onClick={() => bulkFilter('reject')}>Reject all {data.total} in this list</button>{' '}
+            <button className="alt" disabled={busy} onClick={applyFixes}>✎ Apply agent fix to all in this list</button>{' '}
             <label style={{display: 'inline-flex', alignItems: 'center', gap: 4, cursor: 'pointer'}}><input type="checkbox" style={{width: 'auto', margin: 0}} checked={skipNl} onChange={(x) => setSkipNl(x.target.checked)} /> <small>when approving in bulk, skip nouns without gender</small></label>
             {msg && <small> {msg}</small>}
           </div>

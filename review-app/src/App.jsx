@@ -453,7 +453,7 @@ function History() {
 /* ------------------------------------------------------------------ app shell */
 export default function App() {
   const [me, setMe] = useState(undefined)         // undefined = checking, '' = signed out
-  const [tab, setTab] = useState('sample')
+  const [tab, setTab] = useState(() => new URLSearchParams(location.search).get('tab') || 'sample')
   useEffect(() => { api('/api/auth/me').then((r) => setMe(r.user)).catch(() => setMe('')) }, [])
   const logout = () => post('/api/auth/logout').then(() => { setMe(''); setTab('sample') })
 
