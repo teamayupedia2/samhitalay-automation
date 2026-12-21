@@ -223,6 +223,10 @@ def parse_chapter(path: Path) -> dict:
             v["flags"].append("intro-numbered")
         if re.search(r"[()\[\]]", v["mula"]) and "bracketed-verse" not in v["flags"]:
             v["flags"].append("bracket-in-verse"); issues.append(f"verse {n if n is not None else '-'}: text in brackets inside the verse (kept as printed)")
+        if "\ufffd" in v["mula"]:
+            v["flags"].append("broken-character")
+        if re.search("[\u200b\u200e\u200f\u2060\ufeff\u00a0]", v["mula"]):
+            v["flags"].append("hidden-char")
         if NUKTA.search(v["mula"]):
             v["flags"].append("nukta")
         if LATIN.search(v["mula"]):
@@ -261,6 +265,8 @@ WHY = {
     "unnumbered-tail": "half a verse without a verse number (usually just before the colophon)",
     "intro-numbered": "the introduction carries verse number 1, so the real first verse is numbered 2",
     "number-off": "the printed verse number looks wrong (see the hint); the text itself may be fine",
+    "broken-character": "contains a broken character (shown as a black diamond): the file is damaged here",
+    "hidden-char": "contains an invisible character (zero-width or non-breaking space) that can break search",
     "nukta": "contains a nukta letter (ख़ ग़ ज़ ड़ ...): most probably a typing error",
     "stray-latin": "contains English letters or digits",
     "bracket-in-verse": "part of this verse is in brackets in the source (kept as printed, with the brackets)",
@@ -374,7 +380,7 @@ def main():
         c["_rel"] = f.relative_to(root)
         chapters.append(c)
 
-    problems, warnings = [], []
+    problems, warnings, pend = [], [], []
     for c in chapters:
         rel = c.pop("_rel")
         fn = int(re.sub(r"\D", "", rel.stem) or 0)
@@ -393,7 +399,7 @@ def main():
             if st_hint and st_col and st_hint != st_col:
                 problems.append(f"{c['file']}: it is kept under {STHANA_EN[st_hint]}, but its colophon says {STHANA_EN[st_col]}")
             elif col_ch and ch_hint and col_ch != ch_hint:
-                problems.append(f"{c['file']}: the file number says adhyaya {ch_hint}, the colophon says adhyaya {col_ch}")
+                pend.append((c, ch_hint, f"{c['file']}: the file number says adhyaya {ch_hint}, the colophon says adhyaya {col_ch}"))
             if not st_col and c["colophon"]:
                 (warnings if st_hint else problems).append(f"{c['file']}: the sthana in the colophon was not recognised"
                                                            + (f"; using the folder ({STHANA_EN.get(st_hint)})" if st_hint else ""))
@@ -403,6 +409,16 @@ def main():
             problems.append(f"{c['file']}: sthana or adhyaya number unknown (no usable colophon, and the folder/file name does not say it)")
         c["sthana"], c["chapter"] = st, ch
     pos = Counter((c["sthana"], c["chapter"]) for c in chapters if c["sthana"] and c["chapter"])
+    for c, ch_hint, msg in pend:                    # colophon number != folder number
+        old = (c["sthana"], c["chapter"])
+        if pos[old] > 1 and pos.get((old[0], ch_hint), 0) == 0:
+            # the colophon's number belongs to another file and the folder's number is free: the colophon number is a typo
+            c["chapter"] = ch_hint
+            pos[old] -= 1; pos[(old[0], ch_hint)] += 1
+            warnings.append(f"{msg}. Adhyaya {old[1]} belongs to another file and {ch_hint} is free, so the folder/file number {ch_hint} was used. "
+                            f"Please correct the number in the colophon of that file")
+        else:
+            problems.append(msg)
     for (st, ch), k in pos.items():
         if k > 1:
             problems.append(f"{STHANA_EN.get(st, st)} adhyaya {ch} is in {k} files: {[c['file'] for c in chapters if (c['sthana'], c['chapter']) == (st, ch)]}")
@@ -440,10 +456,16 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out / "report.txt").write_text("\n".join(rep), encoding="utf-8")
     write_flagged_html(chapters, out, a.code)
-    print("\n".join(rep[:300]))
+    print("\n".join(rep[:400]))
+    nv = sum(len(c["verses"]) for c in chapters)
+    nf = sum(1 for c in chapters for v in c["verses"] if v["flags"])
     print(f"\nreport: {out / 'report.txt'}\nflagged verses to read: {out / 'flagged.html'}")
+    print(f"SUMMARY: {len(chapters)} file(s), {nv} verses, {nf} flagged verses, {len(problems)} problem(s), {len(warnings)} note(s)")
     if problems and a.apply:
-        sys.exit("Not sent: fix the problems above first.")
+        print("\nNOT SENT TO SANITY because of these problems (fix the files, or the folder names, and run again):")
+        for x in problems:
+            print("  * " + x)
+        sys.exit(1)
 
     book = m.make_book(a.name, "", language=a.language, code=a.code, sthana=None)
     book["source"] = a.source
