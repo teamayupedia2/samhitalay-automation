@@ -1,0 +1,23 @@
+# secrets and local settings
+.env
+
+# caches and generated files
+.ai_cache/
+.pdf_cache/
+__pycache__/
+*.pyc
+node_modules/
+dist/
+.DS_Store
+
+# backups
+backups/
+.apply-backup/
+.*_backup/
+*.bak
+*.bak-*
+
+# one-off diagnostics and patches
+diagnose-*.txt
+*.patch
+python-files/

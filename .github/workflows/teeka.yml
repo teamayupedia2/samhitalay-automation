@@ -7,7 +7,11 @@ name: AyuPedia teekas (padaccheda, anvaya, English / Hindi translation)
 on:
   schedule:
     - cron: "30 0 * * *"       # UTC (India = +5:30): 06:00 IST
-    - cron: "30 12 * * *"      #                      18:00 IST. Delete a line to run less often.
+    - cron: "30 4 * * *"       #                      10:00 IST
+    - cron: "30 8 * * *"       #                      14:00 IST
+    - cron: "30 12 * * *"      #                      18:00 IST
+    - cron: "30 16 * * *"      #                      22:00 IST
+    - cron: "30 20 * * *"      #                      02:00 IST. Delete lines to run less often.
   workflow_dispatch:
     inputs:
       mode:
@@ -20,7 +24,7 @@ on:
         default: "0"
 
 concurrency:
-  group: samhita-ai            # shared with the other jobs so they never compete for the same quota
+  group: samhita-teeka         # its own group: runs in parallel with the verse jobs
   cancel-in-progress: false
 
 jobs:
@@ -30,7 +34,7 @@ jobs:
     env:
       SANITY_PROJECT_ID: ${{ secrets.SANITY_PROJECT_ID }}
       SANITY_TOKEN: ${{ secrets.SANITY_TOKEN }}
-      GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+      GEMINI_API_KEYS: ${{ secrets.TEEKA_GEMINI_API_KEYS || secrets.GEMINI_API_KEYS }}   # own quota if the secret exists
       DEEPSEEK_API_KEYS: ${{ secrets.DEEPSEEK_API_KEYS }}
       OPENROUTER_API_KEYS: ${{ secrets.OPENROUTER_API_KEYS }}
       TEEKA_MAX_CHAPTERS_PER_RUN: ${{ (inputs.max_chapters != '0' && inputs.max_chapters) || '' }}   # empty = value from job/settings.env
