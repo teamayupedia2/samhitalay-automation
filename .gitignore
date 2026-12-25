@@ -4,5 +4,5 @@ __pycache__
 .pdf_cache
 backups/
 .apply-backup/
-*.py
+/*.py
 python-files/
