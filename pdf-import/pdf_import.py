@@ -2282,8 +2282,35 @@ def _multi_sthana_push(name: str, pdf: Path, pages_dir: Path, out: Path, built: 
     return problems
 
 
+_PILOT_APPROVED = False      # set for each book: True = send the whole book
+
+
+def _load_pilot_approval(name: str) -> None:
+    """A book is sent whole when it was approved on the web page, or was already sent whole before."""
+    global _PILOT_APPROVED
+    _PILOT_APPROVED = False
+    if not _pilot_n():
+        return
+    marker = _cache(name) / "pushed.sha1"
+    sent = marker.read_text().strip() if marker.exists() else ""
+    if sent and ":pilot" not in sent:
+        _PILOT_APPROVED = True
+        return
+    if not (os.environ.get("SANITY_PROJECT_ID") and os.environ.get("SANITY_TOKEN")):
+        return
+    try:
+        job = Sanity().get(f"pdfImportJob-{slugify(name)}") or {}
+    except (Exception, SystemExit) as e:
+        print(f"[{name}] could not read the pilot approval ({str(e)[:100]}); pilot stays on")
+        return
+    whole_before = bool(job.get("pushedMode")) and not job.get("pilot") and not str(job.get("message") or "").startswith("PILOT")
+    _PILOT_APPROVED = bool(job.get("pilotApproved")) or whole_before
+
+
 def _pilot_n() -> int:
-    """PDF_PILOT_CHAPTERS=2: send only the first 2 chapters (of each sthana) to Sanity. 0 / off / empty = send everything."""
+    """PDF_PILOT_CHAPTERS=2: a new book sends only the first 2 chapters (of each sthana) until it is approved. 0 = no pilot."""
+    if _PILOT_APPROVED:
+        return 0
     v = os.environ.get("PDF_PILOT_CHAPTERS", "0").strip()
     return int(v) if v.isdigit() else 0
 
@@ -2296,8 +2323,8 @@ def _pilot_only(chapters: list[dict]) -> set[int] | None:
 
 
 def _pilot_msg(n: int) -> str:
-    return (f"PILOT: only the first {n} chapter(s) were sent. Check them, then set PDF_PILOT_CHAPTERS=0 in "
-            f"pdf-import/settings.env and press Rebuild chapters. ") if n else ""
+    return (f"PILOT: only the first {n} chapter(s) were sent. Check them, then press "
+            f"\"Approve pilot & build whole book\" in My imports. ") if n else ""
 
 
 # --------------------------------------------------------------------------------------------
@@ -2409,7 +2436,8 @@ def auto(args) -> int:
             print("[book] skipped: this old ID mixed several books. Add each of them again.")
             continue
         load_book(name)
-        report_job(name, "downloading")
+        _load_pilot_approval(name)
+        report_job(name, "downloading", pilot=_pilot_n())
         try:
             pdf = pdf_for(name)
         except (SystemExit, Exception) as e:                # a bad link must not stop the other books

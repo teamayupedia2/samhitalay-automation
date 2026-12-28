@@ -76,7 +76,7 @@ async function recordRequest(env, {name, language, code, url, kind, by, mode, au
 
 const JOBS_Q = `*[_type == "pdfImportJob" && _id != "pdfImportJob-book"] | order(requestedAt desc)[0...100]{
   _id, name, slug, book, code, language, sourceUrl, sourceKind, status, message, pagesRead, pagesTotal, chapters, verses, flaggedVerses,
-  pushedMode, requestedAt, requestedBy, updatedAt, lastRunUrl, inCatalog,
+  pushedMode, pilot, pilotApproved, requestedAt, requestedBy, updatedAt, lastRunUrl, inCatalog,
   kind, commentaryAuthor, commentaryTarget, matched, skippedCount, alreadyAttached, unmatched, missingChapters, byOrder, sthana, firstPage, lastPage,
   "chLive": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && defined(pdfImport) && !(_id in path("drafts.**"))]),
   "chDraft": count(*[_type == "chapter" && defined(^.code) && samhitaCode == ^.code && _id in path("drafts.**")]),
@@ -181,10 +181,13 @@ export async function onRequest({request, env, data}) {
     const b = await request.json().catch(() => ({}))
     const slug = clean(b.slug, 120).toLowerCase().replace(/[^a-z0-9-]/g, '')
     const attach = b.attach === true
+    const approve = b.approve === true
     if (!slug) return json({error: 'Which book?'}, 400)
     try {
+      // saved BEFORE the run starts, because the importer reads it; if saving fails, nothing is started
+      if (approve) await sanityMutate(env, [{patch: {id: `pdfImportJob-${slug}`, set: {pilotApproved: true, pilotApprovedBy: data.reviewer || '', pilotApprovedAt: new Date().toISOString()}}}])
       await dispatch(env, {books: slug, ...(attach ? {attach: 'true'} : {})})
-      await sanityMutate(env, [{patch: {id: `pdfImportJob-${slug}`, set: {status: 'queued', message: (attach ? 'Attaching the commentary, started by ' : 'Started again by ') + (data.reviewer || 'a reviewer'), updatedAt: new Date().toISOString()}}}]).catch(() => {})
+      await sanityMutate(env, [{patch: {id: `pdfImportJob-${slug}`, set: {status: 'queued', message: (approve ? 'Pilot approved, the whole book is being built, by ' : attach ? 'Attaching the commentary, started by ' : 'Started again by ') + (data.reviewer || 'a reviewer'), updatedAt: new Date().toISOString()}}}]).catch(() => {})
       return json({ok: true})
     } catch (e) { return json({error: String(e.message || e)}, 500) }
   }

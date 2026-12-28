@@ -34,7 +34,7 @@ function Bar({done, total}) {
   )
 }
 
-function Job({j, onContinue, busy, onAttach, onPublish}) {
+function Job({j, onContinue, busy, onAttach, onPublish, onApprove}) {
   const [label, hint] = STATUS[j.status] || [j.status || 'Unknown', '']
   const total = j.pagesTotal || 0, done = j.pagesRead || 0
   const complete = total > 0 && done >= total
@@ -42,11 +42,12 @@ function Job({j, onContinue, busy, onAttach, onPublish}) {
   const stuck = ['queued', 'downloading'].includes(j.status) && Date.now() - new Date(j.updatedAt || j.requestedAt) > 15 * 60000
   const canContinue = ['waiting', 'reading', 'error', 'needs-map', 'queued', 'ready', 'pushed'].includes(j.status)      // ready: run the dry run again
   const cmt = j.kind === 'commentary'
+  const pilot = !cmt && !j.pilotApproved && j.status === 'pushed' && (j.pilot > 0 || (j.message || '').startsWith('PILOT'))
   return (
     <div className="card">
       <div style={{display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap'}}>
         <b>{j.book || j.name}</b>
-        <span style={{color: COLOR[j.status] || '#666', fontWeight: 600}} title={hint}>{label}</span>
+        <span style={{color: COLOR[j.status] || '#666', fontWeight: 600}} title={hint}>{pilot ? 'Pilot ready: check and approve' : label}</span>
       </div>
       <small className="muted">
         {j.language || ''}{j.code ? ` · code ${j.code}` : ''}{cmt ? ` · commentary on ${j.commentaryTarget || j.code}` : j.inCatalog === false ? ' · not in your Studio list' : ''}
@@ -96,6 +97,7 @@ function Job({j, onContinue, busy, onAttach, onPublish}) {
         {j.sourceUrl && <a href={j.sourceUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">📄 Open the PDF</button></a>}
         {j.lastRunUrl && <a href={j.lastRunUrl} target="_blank" rel="noreferrer"><button type="button" className="alt">Run log</button></a>}
         {cmt && j.status === 'ready' && j.matched > 0 && <button type="button" disabled={busy === j.slug} onClick={() => onAttach(j.slug)}>{busy === j.slug ? 'Starting…' : 'Attach to Sanity'}</button>}
+        {pilot && <button type="button" disabled={busy === j.slug} onClick={() => onApprove(j.slug)}>{busy === j.slug ? 'Starting…' : 'Approve pilot & build whole book'}</button>}
         {canContinue && <button type="button" className="alt" disabled={busy === j.slug} onClick={() => onContinue(j.slug)}>{busy === j.slug ? 'Starting…' : j.status === 'ready' ? 'Check the matches again' : j.status === 'pushed' ? 'Rebuild chapters' : 'Run again / continue'}</button>}
         {!cmt && j.chDraft > 0 && j.code && <button type="button" disabled={busy === j.slug} onClick={() => onPublish(j.slug)}>{busy === j.slug ? 'Publishing…' : `Publish ${j.chDraft} draft${j.chDraft === 1 ? '' : 's'} now`}</button>}
         {j.sourceKind === 'upload' && <small className="muted">uploaded file</small>}
@@ -121,6 +123,13 @@ export default function MyImports({api, post}) {
     if (attach && !window.confirm('Add this commentary to the matching verses in Sanity now? Existing verses and commentaries are not changed; it can be removed again.')) return
     setBusy(slug); setNote('')
     try { await post('/api/import/continue', {slug, attach}); setNote('Started. Progress appears here in a few minutes.'); setTimeout(load, 4000) } catch (e) { setNote(e.message) }
+    setBusy('')
+  }
+
+  const approvePilot = async (slug) => {
+    if (!window.confirm('Are the pilot chapters correct? The whole book will now be built and sent to Sanity.')) return
+    setBusy(slug); setNote('')
+    try { await post('/api/import/continue', {slug, approve: true}); setNote('Approved. The whole book is being built.'); setTimeout(load, 4000) } catch (e) { setNote(e.message) }
     setBusy('')
   }
 
@@ -167,7 +176,7 @@ export default function MyImports({api, post}) {
         {jobs && !total && !err && <p className="muted">Nothing yet. Add a link or PDF in the "Add book" tab. Books started before this tab existed appear here after their next importer run.</p>}
         {!jobs && !err && <p className="muted">Loading…</p>}
       </div>
-      {jobs?.map((j) => <Job key={j._id} j={j} onContinue={cont} onAttach={(slug) => cont(slug, true)} onPublish={publishBook} busy={busy} />)}
+      {jobs?.map((j) => <Job key={j._id} j={j} onContinue={cont} onAttach={(slug) => cont(slug, true)} onPublish={publishBook} onApprove={approvePilot} busy={busy} />)}
     </main>
   )
 }
