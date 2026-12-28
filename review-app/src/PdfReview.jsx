@@ -152,7 +152,10 @@ function Verse({u, chapterId, data, onSaved}) {
         <div className="pdftxt">
           <small>Sanskrit (read from the page)</small>
           <textarea data-m="1" ref={mulaRef} rows={grow(mula, 4)} value={mula} onFocus={() => { last.current = 'mula' }} onChange={(e) => { setMula(e.target.value); setNote('') }} />
-          <small>{u.language === 'No commentary' ? 'No commentary in this book' : <>{u.language || 'Commentary'} commentary {u.hasTika ? '' : '(none found)'}</>}</small>
+          {u.covers && <p><small>The commentary below is for verses {u.covers}.</small></p>}
+          {u.commentaryOn != null && <p><small>Commentary for this verse is shown with verse {u.commentaryOn}.</small></p>}
+          {u.teeka && <><small>{u.teekaName}</small><textarea readOnly lang="sa" rows={grow(u.teeka, 3, 18)} value={u.teeka} /></>}
+          <small>{u.language === 'No commentary' ? 'No commentary in this book' : <>{u.language || 'Commentary'} commentary {u.hasTika || u.commentaryOn != null ? '' : '(none found)'}</>}</small>
           <textarea ref={tikaRef} rows={grow(tika, 3, 18)} value={tika} onFocus={() => { last.current = 'tika' }} onChange={(e) => { setTika(e.target.value); setNote('') }} />
           <NotesPanel u={u} />
           <div className="helper">{KEYS.map((k) => <button key={k} className="alt" onMouseDown={(e) => { e.preventDefault(); ins(k) }}>{k}</button>)}</div>

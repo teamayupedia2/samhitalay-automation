@@ -38,6 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import catalog
+import group_tika
 import meter
 import notify
 
@@ -164,6 +165,8 @@ Rules:
 without the hyphen. If the LAST word of the page is cut with a hyphen, keep the trailing "-".
 - Verse numbers: a mula or tika block ends with "॥ N ॥" (Devanagari digits). Remove that final "॥ N ॥" from "text" \
 and put N as an integer in "number". If a block does not end with a number (it continues on the next page), "number" is null.
+- Every verse is its OWN mula block, also when two verses are printed together. A commentary that explains several verses ends \
+with a range such as "॥ ५–८ ॥": KEEP that range inside "text" and leave "number" null.
 - A new mula block starts wherever large type starts again after small type. Never merge mula and tika.
 - The kind comes from what the text IS, not only from where it sits: Sanskrit verses are mula; text in the commentary language (Hindi, Marathi, English ...) is ALWAYS tika, even when it is the first block of a column or page because the tika of the verse before has run over a column or page break, and even when it begins with "अर्थ-". A tika block that continues across a column or page break stays tika, with "startsMidBlock": true when it opens the page.
 - Footnote marks: a small raised number (१ २ ३ or ¹ ² ³) inside mula or tika text points to a footnote at the bottom of the page. \
@@ -840,7 +843,9 @@ def _finish_notes(chapters: list, fn_text: dict, issues: list):
     for c in chapters:
         for v in c["verses"]:
             notes = []
-            for field in ("mula", "tika"):
+            for field in ("mula", "tika", "teeka"):
+                if field == "teeka" and not v.get(field):
+                    continue
                 clean, marks = _strip_marks(v.get(field) or "")
                 v[field] = clean
                 for off, pg, n in marks:
@@ -930,6 +935,36 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             heading = None                               # the heading belongs to the passage just stored, not to the next verse
         mula_buf, tika_buf, mula_pages, mula_boxes = "", "", [], []
 
+    grouped = not nocomm and group_tika.is_grouped_book(
+        b for pj_ in pages for b in json.loads(pj_.read_text(encoding="utf-8")).get("blocks", []))
+    group = {"teeka": "", "hindi": "", "part": "", "ch": None, "from": 0}    # commentary of the verses not yet explained
+
+    def close_group():
+        """Give the collected commentary to every verse since the previous commentary; the last one carries the text."""
+        c = group["ch"]
+        if not (group["teeka"] or group["hindi"]):
+            return
+        members = c["verses"][group["from"]:]
+        rng = group_tika.verse_range(group["teeka"], group["hindi"])
+        if rng:
+            inside = [v for v in members if v["number"] is not None and rng[0] <= v["number"] <= rng[1]]
+            if [v["number"] for v in inside] != list(range(rng[0], rng[1] + 1)):
+                issues.append(f"Adhyaya {c['chapter']}: commentary says verses {rng[0]}-{rng[1]}, found {[v['number'] for v in inside]} (check)")
+            members = inside or members
+        if not members:
+            issues.append(f"Adhyaya {c['chapter']}: commentary with no verse before it: {(group['teeka'] or group['hindi'])[:60]}")
+        else:
+            owner = members[-1]
+            owner["tika"] = _join(owner["tika"], group["hindi"]) if group["hindi"] else owner["tika"]
+            if group["teeka"]:
+                owner["teeka"] = group["teeka"]
+            nums = [v["number"] for v in members if v["number"] is not None]
+            if len(members) > 1 and nums:
+                owner["covers"] = f"{nums[0]}-{nums[-1]}"
+                for v in members[:-1]:
+                    v["coveredBy"] = owner["number"]
+        group.update(teeka="", hindi="", part="", **{"from": len(c["verses"])})
+
     fn_text: dict[tuple[int, int], str] = {}
     for pj in pages:
         page = json.loads(pj.read_text(encoding="utf-8"))
@@ -944,7 +979,10 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             elif raw.get("kind") in ("mula", "tika"):
                 marked |= _marks_in(raw.get("text") or "")
         used_fallback: set[int] = set()
-        for raw in page.get("blocks", []):
+        blocks = page.get("blocks", [])
+        if grouped:
+            blocks = [x for raw_ in blocks for x in group_tika.split_mula(raw_)]
+        for raw in blocks:
             b = _normalise_block(raw)
             kind, text, num = b["kind"], b["text"], b.get("number")
             if kind == "tika" and nocomm:
@@ -988,6 +1026,7 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                     else:
                         issues.append(f"p{pno}: chapter title {n} repeated, kept in the same chapter")
                     continue
+                close_group()
                 flush_unnumbered("chapter title")
                 # a table of contents lists "अध्याय १ ... अध्याय ६०" as headings with no verses: the real heading replaces that entry
                 chapters[:] = [c for c in chapters if not (c["chapter"] == n and not c["verses"])]
@@ -1005,9 +1044,11 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             elif ch is None:
                 continue                                   # front matter before adhyaya 1
             elif kind == "section_heading":
+                close_group()
                 flush_unnumbered("section heading")            # an unnumbered passage before a new heading is complete
                 heading = text.strip(" ।") or None
             elif kind == "mula":
+                close_group()
                 if num == 1 and max([v["number"] for v in ch["verses"] if v["number"] is not None], default=0) >= 8:
                     # verse numbering starts again at 1 inside a long chapter: the next adhyaya's heading was not recognised
                     n = next_free(ch["chapter"] + 1)
@@ -1028,6 +1069,14 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                                          "heading": heading, "pages": mula_pages, "boxes": mula_boxes,
                                          "flags": [] if num is not None else ["prose"]})
                     mula_buf, mula_pages, mula_boxes, heading = "", [], [], None
+            elif kind == "tika" and grouped:
+                if mula_buf.strip():
+                    flush_unnumbered("its commentary")
+                if group["ch"] is not ch:
+                    group.update(ch=ch, **{"from": 0})
+                for part, piece in group_tika.split_tika(text, group["part"]):
+                    group[part] = _join(group[part], piece)
+                    group["part"] = part
             elif kind == "tika" and num is None and follows:
                 # a commentary printed right after its verse WITHOUT repeating the verse number (commentary mode)
                 if mula_buf.strip():                       # an unnumbered passage (prose) is complete: this commentary explains it
@@ -1049,10 +1098,12 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                         target["tika"] = tika_buf.strip()
                     tika_buf = ""
             elif kind == "colophon":
+                close_group()
                 flush_unnumbered("colophon")
                 ch.setdefault("colophons", []).append(text)
         # page boundary: nothing to do; buffers carry over so split verses join up
 
+    close_group()
     flush_unnumbered("end of book")
     if tika_buf.strip() and ch:
         issues.append(f"Adhyaya {ch['chapter']}: trailing tika without number: {tika_buf[:60]}...")
@@ -1088,7 +1139,7 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                 v["flags"].append(f"sequence-{kind}")
                 issues.append(f"Adhyaya {c['chapter']}: verse {n} after {prev} ({kind}, pdf p{v['pages']})")
             prev = max(prev, n)
-            if not v["tika"] and not nocomm:
+            if not (v["tika"] or v.get("teeka") or v.get("coveredBy")) and not nocomm:
                 v["flags"].append("missing-tika")
                 issues.append(f"Adhyaya {c['chapter']}: verse {n} has no tika (pdf p{v['pages']})")
         c["verseCount"] = len(c["verses"])
@@ -1149,12 +1200,15 @@ def to_sanity(c: dict, now: str, page_refs: dict | None = None) -> dict:
                 "author": BOOK["translationAuthor"] or "Original commentary",
                 "text": v["tika"],
             }]
+        if v.get("teeka"):
+            item["teekas"] = [{"_key": _key(chn, vid, i, "tk"), "_type": "teeka", "name": BOOK.get("teekaName") or "Sanskrit teeka",
+                               "author": BOOK.get("teekaAuthor") or "", "text": v["teeka"]}]
         fns, mi = [], 0
         for j, x in enumerate(notes):                    # footnotes: the mark sits after `offset` characters of mula or commentary
             if x["target"] == "mula":
                 off, txt = mpos[mi], mula_txt; mi += 1
             else:
-                off, txt = x["offset"], v.get("tika") or ""
+                off, txt = x["offset"], v.get(x["target"]) or ""
             fns.append({"_key": _key(chn, vid, i, f"fn{j}"), "_type": "verseFootnote", "target": x["target"], "offset": off,
                         "anchor": txt[max(0, off - 12):off], "mark": x["mark"], "text": x["text"]})
         if fns:
@@ -1167,6 +1221,10 @@ def to_sanity(c: dict, now: str, page_refs: dict | None = None) -> dict:
                            "flags": list(v.get("flags") or []), "reviewStatus": "unreviewed",
                            "boxes": [{"_key": f"b{j}", **b} for j, b in enumerate(v.get("boxes") or [])],
                            "ocrMula": item["mula"], "ocrTika": v.get("tika") or ""}
+        if v.get("covers"):
+            item["pdfMeta"]["commentaryCovers"] = v["covers"]
+        if v.get("coveredBy") is not None:
+            item["pdfMeta"]["commentaryOn"] = v["coveredBy"]
         if v.get("heading"):
             item["pdfMeta"]["heading"] = v["heading"]       # small heading printed above the verse (shown in the review site)
         verses.append(item)

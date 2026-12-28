@@ -32,7 +32,8 @@ const CH = `*[_id == $id][0]{_id, _rev, title, chapterName, samhitaCode, "granth
   "sections": sections[]{title, verseStart, verseEnd},
   "units": coalesce(verses[coalesce(isGrouped, false) == false && defined(pdfMeta)]{_key, citation, verseNumber, mula, heading,
     "notes": footnotes[]{_key, target, offset, anchor, mark, text}, "refs": sourceRefs,
-    "meta": pdfMeta{page, pages, tikaKey, flags, reviewStatus, editedBy, boxes, ocrMula, ocrTika, heading},
+    "meta": pdfMeta{page, pages, tikaKey, flags, reviewStatus, editedBy, boxes, ocrMula, ocrTika, heading, commentaryCovers, commentaryOn},
+    "teeka": teekas[0]{name, text},
     "tika": translations[_key == ^.pdfMeta.tikaKey][0]{_key, text, language}}, [])}`
 const HISTORY = `*[_type == "chapter" && defined(pdfImport.reviewedAt) && !(_id in path("drafts.**"))] | order(pdfImport.reviewedAt desc)[0...150]{
   _id, title, samhitaCode, "granth": ${GRANTH}, "status": pdfImport.reviewStatus, "by": pdfImport.reviewedBy, "at": pdfImport.reviewedAt,
@@ -127,6 +128,7 @@ export async function onRequest({request, env, data}) {
         status: d.imp?.reviewStatus || '', sourceUrl: d.sourceUrl || '', sample: Number(env.PDF_SAMPLE_SIZE || 8), pages,
         sections: (d.sections || []).map((x) => ({title: x.title || '', verseStart: x.verseStart ?? null, verseEnd: x.verseEnd ?? null})),
         units: d.units.map((u) => ({_key: u._key, citation: u.citation || '', verseNumber: u.verseNumber ?? null, heading: u.heading || u.meta?.heading || '',
+          teeka: u.teeka?.text || '', teekaName: u.teeka?.name || '', covers: u.meta?.commentaryCovers || '', commentaryOn: u.meta?.commentaryOn ?? null,
           notes: u.notes || [], refs: u.refs || [], mula: u.mula || '', tika: u.tika?.text || '', hasTika: !!u.tika,
           language: u.tika?.language || d.language || '', page: u.meta?.page ?? null, pages: u.meta?.pages || [],
           flags: u.meta?.flags || [], editedBy: u.meta?.editedBy || '', status: u.meta?.reviewStatus || '',
