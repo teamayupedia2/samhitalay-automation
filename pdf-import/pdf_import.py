@@ -1187,9 +1187,19 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                         v["flags"].append(f)
                         issues.append(f"Adhyaya {c['chapter']}: verse {v['number']}: {f} (pdf p{v['pages']})")
             n = v["number"]
+            for pg in v["pages"]:                        # what the second read found on the verse's page(s)
+                pj = pages_dir / f"p{int(pg):04d}.json"
+                found = json.loads(pj.read_text(encoding="utf-8")).get("checks") or {} if pj.exists() else {}
+                for old, new in found.get("fixes", []):
+                    note = f"second-read: {old} → {new}"
+                    if new in v["mula"] and note not in v["flags"]:
+                        v["flags"].append(note)
+                for first, last in found.get("ranges", []):
+                    if n == last and first == prev + 1:
+                        v["range"] = f"{first}-{last}"
             if n is None:
                 continue
-            if n != prev + 1:
+            if n != prev + 1 and not v.get("range"):
                 kind = "duplicate/backwards" if n <= prev else "gap"
                 v["flags"].append(f"sequence-{kind}")
                 issues.append(f"Adhyaya {c['chapter']}: verse {n} after {prev} ({kind}, pdf p{v['pages']})")
@@ -1236,7 +1246,7 @@ def to_sanity(c: dict, now: str, page_refs: dict | None = None) -> dict:
             "_key": _key(chn, vid, i),
             "_type": "verse",
             "shlokaId": BOOK["shlokaId"].format(ch=chn, v=vid),
-            "citation": BOOK["citation"].format(ch=chn, v=vid),
+            "citation": BOOK["citation"].format(ch=chn, v=v.get("range") or vid),
             "isGrouped": False,
             "mula": mula_txt,
         }
@@ -2537,6 +2547,13 @@ def auto(args) -> int:
             tried, kept = retry_flagged(pages_dir, out, pool, args.model, int(os.environ.get("PDF_RETRY_MAX_PAGES", "40")))
             row["retry"] = f"{tried} ({kept})"
             backup_ocr(name, pages_dir)
+        if os.environ.get("PDF_SECOND_READ", "on").lower() != "off":
+            try:
+                import second_read
+                second_read.run(pages_dir, pool, resolve_model(pool, args.model))
+                backup_ocr(name, pages_dir)
+            except Exception as e:
+                print(f"[{name}] second read skipped ({str(e)[:120]})")
         if BOOK.get("mode") == "commentary":                 # attach to chapters that already exist; see commentary_step
             problems += commentary_step(name, pages_dir, out, done, total, row)
             continue
