@@ -7,6 +7,7 @@ Everything is written as a DRAFT (auto: true, reviewStatus: "unreviewed") and ap
 "Translations" screen, where a reviewer can read, edit and approve it. Nothing here names an AI or a model.
 It is safe to stop and restart at any time: each run translates only what is still missing.
 """
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse
 import json
 import re
@@ -159,13 +160,17 @@ def batches(work):
         yield cur
 
 
-def write(ch_id, w, texts):
+def patches(ch_id, w, texts):
     base = f'{w["kind"]}[_key=="{w["unit"]}"]' + (f'.teekas[_key=="{w["teeka"]}"]' if w["teeka"] else "")
     items = [{"_key": uuid.uuid4().hex[:12], "_type": "translation", "language": lang,
               **({"author": TRANSLATION_AUTHOR} if TRANSLATION_AUTHOR else {}),
               "text": txt, "auto": True, "reviewStatus": "unreviewed"} for lang, txt in texts.items()]
-    mutate([{"patch": {"id": ch_id, "setIfMissing": {f"{base}.translations": []}}},
-            {"patch": {"id": ch_id, "insert": {"after": f"{base}.translations[-1]", "items": items}}}])
+    return [{"patch": {"id": ch_id, "setIfMissing": {f"{base}.translations": []}}},
+            {"patch": {"id": ch_id, "insert": {"after": f"{base}.translations[-1]", "items": items}}}]
+
+
+def write(ch_id, w, texts):
+    mutate(patches(ch_id, w, texts))
 
 
 def process_chapter(c, mode, langs):

@@ -15,6 +15,7 @@ What it changes (only on chapters the job has touched, i.e. that have an `aiBatc
 Values your own earlier pipeline wrote ("ai-approved", "ai-edited", "dcs-import" ...) are left alone.
 Chapters with an open Studio draft are skipped (publish or discard the draft, then run again).
 """
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse
 import re
 import sys

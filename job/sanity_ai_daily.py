@@ -33,6 +33,7 @@ ENV (see CONFIG below)
   STUDIO_URL  REVIEWERS=a@x.com,b@y.com  SMTP_HOST SMTP_PORT SMTP_USER SMTP_PASS MAIL_FROM
   REVIEW_CHAPTERS_PER_DAY=1   MAX_CHAPTERS_PER_RUN=0 (0 = as many as quota allows)
 """
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse
 import json
 import math

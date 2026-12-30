@@ -29,6 +29,7 @@ merge-config.json:
 
 Needs SANITY_PROJECT_ID, SANITY_TOKEN (SANITY_DATASET defaults to production).
 """
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse, csv, difflib, hashlib, json, os, re, sys, unicodedata
 from pathlib import Path
 

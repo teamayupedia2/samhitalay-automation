@@ -1,5 +1,6 @@
 """Replacement for the n8n workflow: sends the daily review link over WhatsApp (Evolution API)
 and marks the chapters as notified. Runs as a step in the GitHub Action."""
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import os
 import sys
 import time

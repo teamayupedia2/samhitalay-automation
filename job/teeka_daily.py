@@ -15,6 +15,7 @@ Everything is a draft: source "auto-draft", reviewStatus "unreviewed", translati
 (AyuPedia). No tool or model name is stored. Safe to stop and restart: only what is still missing is done, and a teeka
 that is not Sanskrit (Hindi / Marathi / English commentary) gets a "skipped" marker instead of a made-up analysis.
 """
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse
 import json
 import re
@@ -331,14 +332,14 @@ def process_chapter(c, mode, langs=None):
             log(f"batch skipped ({e}); its teekas stay as they are for the next run")
             continue
         got.update(res)
-        ready = []
+        ready, muts = [], []
         for wi, w in enumerate(work):                   # write every teeka whose pieces are all done
             if w.get("done") or not all(f"{wi}.{ci}" in got for ci in range(len(w["chunks"]))):
                 continue
             parts = [got[f"{wi}.{ci}"] for ci in range(len(w["chunks"]))]
             if mode == "translate":
                 texts = {L: "\n".join(p["translations"][L] for p in parts) for L in w["langs"]}
-                tr.write(c["_id"], w, texts)
+                muts += tr.patches(c["_id"], w, texts)
                 ok = True
             else:
                 joined = "\n".join(p[mode] for p in parts)
@@ -351,6 +352,8 @@ def process_chapter(c, mode, langs=None):
                 ok = False
             w["done"] = True
             written += 1 if ok else 0
+        if muts:
+            mutate(muts)
         if mode != "translate":
             written += write_batch(c["_id"], mode, ready)
     return written

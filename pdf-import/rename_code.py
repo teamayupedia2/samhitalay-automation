@@ -10,6 +10,7 @@ start with "OLD."  Verse text, translations and everything else are copied uncha
 Safety: stops if NEW is already used, or if another document points at a chapter whose _id would change.
 It does NOT touch your Studio list (studio/schema/structure.ts + review-app/lib/granth-catalog.json): change the code there too.
 """
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse, json, re, sys, os
 from pathlib import Path
 

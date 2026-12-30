@@ -11,6 +11,7 @@ Safe to stop and restart: each run only does what is still missing. Everything t
 (source "auto-draft", reviewStatus "unreviewed"); no AI or model name is stored anywhere.
 Chapters with an open Studio draft are skipped, exactly like the other jobs.
 """
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse
 import json
 import re

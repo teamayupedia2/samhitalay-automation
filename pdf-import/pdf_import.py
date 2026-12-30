@@ -22,6 +22,7 @@ Settings (settings.env): PDF_OCR_MODEL, PDF_OCR_RPM, PDF_OCR_WORKERS.
 """
 from __future__ import annotations
 
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse
 import concurrent.futures as cf
 import contextlib

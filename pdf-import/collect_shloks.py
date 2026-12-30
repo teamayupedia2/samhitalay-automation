@@ -14,6 +14,7 @@ Run from the repo root (D:\samhitalay-automation):
   options: --src D:\Shlok   --dest pdf-import\texts\AH
 Then: git add -A, git commit, git pull --rebase, git push, and run the workflow "Import a text book".
 """
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse, json, re, shutil, sys
 from pathlib import Path
 

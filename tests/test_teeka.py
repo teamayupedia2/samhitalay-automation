@@ -74,7 +74,6 @@ def fake_generate(batch, system=None, payload=None, validate=None):
         data = {"results": [{"key": i["key"], "translations": {L: "tr-" + L for L in i["languages"]}} for i in items]}
     return "x", validate(data)
 T.groq, T.mutate, T.generate = fake_groq, fake_mutate, fake_generate
-T.tr.write = lambda cid, w, texts: calls["mut"].append({"translation": (w["teeka"], texts)})
 n = T.process_chapter({"_id": "c1"}, "padaccheda")
 sets = [m["patch"]["set"] for m in calls["mut"] if "patch" in m]
 ok(n == 1, "one teeka written")
@@ -85,7 +84,8 @@ ok(any(v.get("source") == "skipped" for s in sets for k, v in s.items() if k.end
 ok("ifRevisionID" in [m for m in calls["mut"] if "patch" in m][0]["patch"], "writes are protected by the chapter revision")
 calls["mut"].clear()
 T.process_chapter({"_id": "c1"}, "translate", ["English", "Hindi"])
-tw = [m["translation"] for m in calls["mut"] if "translation" in m]
+tw = [(k.split('_key=="')[-1].split('"')[0], {i["language"]: i["text"] for i in m["patch"]["insert"]["items"]})
+      for m in calls["mut"] if "insert" in m.get("patch", {}) for k in [m["patch"]["insert"]["after"]]]
 ok(sorted(t for t, _ in tw) == ["t1", "t3"] and tw[0][1] == {"English": "tr-English", "Hindi": "tr-Hindi"}, "translations written for the right teekas")
 blob = json.dumps(calls["mut"], ensure_ascii=False).lower()
 ok(not any(x in blob for x in ("gemini", "deepseek", "openrouter", "\"ai-", "ai (")), "nothing written names a model or AI")

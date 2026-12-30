@@ -30,6 +30,7 @@ Usage (from pdf-import/):
            --sizes 30,6,16,22,6,40  --draft  --replace (also replace
            chapters of ANOTHER import; edited/reviewed ones are still skipped)  --force (also those)  --name  --source  --out DIR
 """
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse, datetime as dt, json, re, sys, unicodedata
 from collections import Counter
 from pathlib import Path

@@ -19,6 +19,7 @@ Env: SANITY_PROJECT_ID, SANITY_TOKEN (a read token is enough, unless --push), SA
 """
 from __future__ import annotations
 
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse
 import json
 import os

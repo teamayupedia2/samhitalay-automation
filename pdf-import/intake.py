@@ -17,6 +17,7 @@ The same thing is available on the review site: "Add book" tab (link or upload).
 """
 from __future__ import annotations
 
+import sanity_guard  # noqa: F401  GUARD201: request tag and limit
 import argparse
 import json
 import re
