@@ -33,12 +33,37 @@ def split_mula(block: dict) -> list[dict]:
     return out
 
 
+def _is_hindi(text: str) -> bool:
+    toks = [t.strip("।॥,;:.()[]-–—") for t in text.split()]
+    hits = sum(t in _HINDI for t in toks)
+    return hits >= 2 and hits / len(toks) >= 0.12
+
+
+def is_range_book(blocks) -> bool:
+    """No "भा.टी." label, but commentaries end in ranges and both a Sanskrit teeka and Hindi are printed."""
+    ranges = sanskrit = hindi = 0
+    for b in blocks:
+        if b.get("kind") != "tika":
+            continue
+        text = b.get("text") or ""
+        ranges += any(m.group(2) for m in MARK.finditer(text))
+        for kind, piece in split_tika(text, ""):
+            if len(piece.split()) >= 8:
+                sanskrit += kind == "teeka"
+                hindi += kind == "hindi"
+    return ranges >= 3 and sanskrit >= 3 and hindi >= 3
+
+
 def split_tika(text: str, current: str) -> list[tuple[str, str]]:
     """-> [("teeka" | "hindi", text)]. `current` = the part the previous block of this group ended in (or "")."""
     text = text.strip()
     m = BHA_TI.search(text)
     if m:
         return [(k, t) for k, t in (("teeka", text[:m.start()].strip()), ("hindi", text[m.start():])) if t]
+    for mk in MARK.finditer(text):                       # one block: Sanskrit teeka ॥५-८॥ and then the Hindi
+        head, rest = text[:mk.end()].strip(), text[mk.end():].strip()
+        if rest and _is_hindi(rest) and not _is_hindi(head):
+            return [("teeka", head), ("hindi", rest)]
     if current == "hindi":                               # nothing but Hindi can follow Hindi inside one group
         return [("hindi", text)]
     toks = [t.strip("।॥,;:.()[]-–—") for t in text.split()]

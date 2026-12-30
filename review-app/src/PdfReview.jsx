@@ -350,6 +350,9 @@ function ReadVerse({u, data}) {
         <div className="pdftxt">
           <small>Sanskrit (read from the page)</small>
           <p lang="sa" style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}><Marked text={u.mula} notes={u.notes} target="mula" /></p>
+          {u.teeka && <><small>{u.teekaName}</small><p lang="sa" style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}>{u.teeka}</p></>}
+          {u.covers && <p><small>This commentary explains verses {u.covers}</small></p>}
+          {u.commentaryOn != null && <p><small>Explained in the commentary under verse {u.commentaryOn}</small></p>}
           <small>{u.language === 'No commentary' ? 'No commentary in this book' : <>{u.language || 'Commentary'} commentary {u.hasTika ? '' : '(none found)'}</>}</small>
           <p style={{whiteSpace: 'pre-wrap', margin: '4px 0 10px'}}><Marked text={u.tika} notes={u.notes} target="tika" /></p>
           <NotesPanel u={u} />

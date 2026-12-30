@@ -876,6 +876,32 @@ def _finish_notes(chapters: list, fn_text: dict, issues: list):
         issues.append(f"footnotes not attached: {sum(len(v) for v in lost.values())} on {len(lost)} page(s); mark them by hand in Map pages (write [[N]] after the word)")
 
 
+def _running_headers(pages) -> tuple[dict[int, int], set[int]]:
+    """(page -> chapter number printed at its top, numbers that repeat on 3+ pages = running headers)."""
+    top: dict[int, int] = {}
+    for pj in pages:
+        page = json.loads(pj.read_text(encoding="utf-8"))
+        for raw in page.get("blocks", []):
+            if raw.get("kind") == "footnote":
+                continue
+            b = _normalise_block(raw)
+            if b["kind"] == "chapter_title":
+                n = _chapter_number(b["text"], b.get("number"))
+                if n is not None:
+                    top[page.get("_page", int(pj.stem[1:]))] = n
+            break                                        # only the first block of the page
+    seen = list(top.values())
+    return top, {n for n in set(seen) if seen.count(n) >= 3}
+
+
+def _first_verse_number(blocks):
+    for raw in blocks:
+        b = _normalise_block(raw)
+        if b["kind"] == "mula" and b.get("number") is not None:
+            return int(b["number"])
+    return None
+
+
 def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool = False) -> list[dict]:
     pages = sorted(pages_dir.glob("p*.json"), key=lambda p: int(p.stem[1:]))
     if not pages:
@@ -900,6 +926,7 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             auto_number = True
             print(f"assemble: none of the {titles} chapter titles has a number; numbering them 1..{titles} in reading order", flush=True)
     auto_n = 0
+    header_at, running = _running_headers(pages)
     nocomm = no_commentary()
     follows = bool(BOOK.get("tikaFollowsVerse")) or BOOK.get("mode") == "commentary"
     n_re = _prepare_script_rule(pages, nocomm)
@@ -937,7 +964,12 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
 
     grouped = not nocomm and group_tika.is_grouped_book(
         b for pj_ in pages for b in json.loads(pj_.read_text(encoding="utf-8")).get("blocks", []))
-    group = {"teeka": "", "hindi": "", "part": "", "ch": None, "from": 0}    # commentary of the verses not yet explained
+    ranged = False
+    if not grouped and not nocomm and str(BOOK.get("translationLanguage") or "").strip().lower() == "hindi":
+        ranged = group_tika.is_range_book(
+            [b for pj_ in pages for b in json.loads(pj_.read_text(encoding="utf-8")).get("blocks", [])])
+        grouped = ranged
+    group = {"done": False, "teeka": "", "hindi": "", "part": "", "ch": None, "from": 0}    # commentary of the verses not yet explained
 
     def close_group():
         """Give the collected commentary to every verse since the previous commentary; the last one carries the text."""
@@ -951,19 +983,27 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
             if [v["number"] for v in inside] != list(range(rng[0], rng[1] + 1)):
                 issues.append(f"Adhyaya {c['chapter']}: commentary says verses {rng[0]}-{rng[1]}, found {[v['number'] for v in inside]} (check)")
             members = inside or members
+            if ranged:                                   # the range may start before the previous commentary
+                members = [v for v in c["verses"][-80:] if v["number"] is not None and rng[0] <= v["number"] <= rng[1]] or members
         if not members:
             issues.append(f"Adhyaya {c['chapter']}: commentary with no verse before it: {(group['teeka'] or group['hindi'])[:60]}")
         else:
             owner = members[-1]
+            if ranged:                                   # commentary stored earlier on a verse of this range moves here
+                for v in members[:-1]:
+                    for key in ("teeka", "tika"):
+                        if v.get(key):
+                            owner[key] = _join(owner.get(key, ""), v[key])
+                            v[key] = ""
             owner["tika"] = _join(owner["tika"], group["hindi"]) if group["hindi"] else owner["tika"]
             if group["teeka"]:
-                owner["teeka"] = group["teeka"]
+                owner["teeka"] = _join(owner.get("teeka", ""), group["teeka"]) if ranged else group["teeka"]
             nums = [v["number"] for v in members if v["number"] is not None]
             if len(members) > 1 and nums:
                 owner["covers"] = f"{nums[0]}-{nums[-1]}"
                 for v in members[:-1]:
                     v["coveredBy"] = owner["number"]
-        group.update(teeka="", hindi="", part="", **{"from": len(c["verses"])})
+        group.update(done=False, teeka="", hindi="", part="", **{"from": len(c["verses"])})
 
     fn_text: dict[tuple[int, int], str] = {}
     for pj in pages:
@@ -1004,6 +1044,17 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                 n = _chapter_number(text, num)
                 if _is_running_header(text, n, ch):
                     continue                                   # page header repeated on every page, not a new chapter
+                if ch is not None and n in running and header_at.get(pno) == n:
+                    # a header seen on many pages: not a new chapter if that number exists already,
+                    # or if the verses below it do not start again from the beginning
+                    if any(c["chapter"] == n and c["verses"] for c in chapters) or (_first_verse_number(blocks) or 0) > 1:
+                        continue
+                if n is None and running and ch is not None and "ध्याय" not in text:
+                    # "अथ ..." heading inside an adhyaya: a section heading, not a new chapter
+                    close_group()
+                    flush_unnumbered("section heading")
+                    heading = text.strip(" ।") or None
+                    continue
                 note = None
                 if n is None and auto_number:
                     auto_n += 1; n = auto_n
@@ -1048,8 +1099,11 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                 flush_unnumbered("section heading")            # an unnumbered passage before a new heading is complete
                 heading = text.strip(" ।") or None
             elif kind == "mula":
-                close_group()
-                if num == 1 and max([v["number"] for v in ch["verses"] if v["number"] is not None], default=0) >= 8:
+                if not ranged or group["done"]:          # a commentary still running over the page is not cut here
+                    close_group()
+                ahead = [header_at[p] for p in range(pno + 1, pno + 4) if p in header_at]
+                same_adhyaya = ch["chapter"] in running and ch["chapter"] in ahead and max(ahead) <= ch["chapter"]
+                if not same_adhyaya and num == 1 and max([v["number"] for v in ch["verses"] if v["number"] is not None], default=0) >= 8:
                     # verse numbering starts again at 1 inside a long chapter: the next adhyaya's heading was not recognised
                     n = next_free(ch["chapter"] + 1)
                     chapters[:] = [c for c in chapters if not (c["chapter"] == n and not c["verses"])]
@@ -1074,6 +1128,7 @@ def assemble(pages_dir: Path, chapters_dir: Path, report_path: Path, quiet: bool
                     flush_unnumbered("its commentary")
                 if group["ch"] is not ch:
                     group.update(ch=ch, **{"from": 0})
+                group["done"] = group["done"] or num is not None or bool(group_tika.MARK.search(text))
                 for part, piece in group_tika.split_tika(text, group["part"]):
                     group[part] = _join(group[part], piece)
                     group["part"] = part
