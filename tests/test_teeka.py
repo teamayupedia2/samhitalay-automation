@@ -64,7 +64,7 @@ STORE = {"_rev": "r1", "cur": None, "meta": None}
 def fake_groq(query, params=None):
     if "hasDraft" in query:
         return {"title": "T", "hasDraft": False, "units": ch["units"]}
-    return {"_rev": "r1", "cur": None, "meta": None}
+    return {"_rev": "r1", "units": ch["units"]}
 def fake_mutate(m): calls["mut"].extend(m)
 def fake_generate(batch, system=None, payload=None, validate=None):
     items = json.loads(payload)["items"]

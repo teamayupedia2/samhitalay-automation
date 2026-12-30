@@ -259,24 +259,43 @@ def _meta(flags, source="auto-draft"):
     return {"source": source, "reviewStatus": "unreviewed", "importedAt": datetime.now(timezone.utc).isoformat(), "qualityFlags": flags}
 
 
-def write_field(ch_id, w, field, value, flags):
-    """Writes one teeka's result unless someone filled it in the meantime (checked with the chapter revision)."""
-    sel = f'{w["kind"]}[_key == "{w["unit"]}"][0].teekas[_key == "{w["teeka"]}"][0]'
-    cur = groq(f'*[_id == $id][0]{{_rev, "cur": {sel}.{field}, "meta": {sel}.{field}Meta.source}}', {"id": ch_id})
-    if not cur or cur.get("cur") or cur.get("meta"):
-        return False
-    base = _path(w)
-    mutate([{"patch": {"id": ch_id, "ifRevisionID": cur["_rev"], "set": {f"{base}.{field}": value, f"{base}.{field}Meta": _meta(flags)}}}])
-    return True
+STATE_Q = """*[_id == $id][0]{_rev,
+  "units": coalesce(verses[count(teekas) > 0]{"kind": "verses", _key, "teekas": teekas[]{_key, padaccheda, anvaya,
+      "pm": padacchedaMeta.source, "am": anvayaMeta.source}}, [])
+    + coalesce(groups[count(teekas) > 0]{"kind": "groups", _key, "teekas": teekas[]{_key, padaccheda, anvaya,
+      "pm": padacchedaMeta.source, "am": anvayaMeta.source}}, [])}"""
 
 
-def write_skip(ch_id, w, field):
-    sel = f'{w["kind"]}[_key == "{w["unit"]}"][0].teekas[_key == "{w["teeka"]}"][0]'
-    cur = groq(f'*[_id == $id][0]{{_rev, "meta": {sel}.{field}Meta.source}}', {"id": ch_id})
-    if not cur or cur.get("meta"):
-        return
-    mutate([{"patch": {"id": ch_id, "ifRevisionID": cur["_rev"],
-                       "set": {f"{_path(w)}.{field}Meta": _meta(["not-sanskrit"], source="skipped")}}}])
+def write_batch(ch_id, field, rows):
+    """rows = [(work, value, flags)], value None = mark as skipped. One read and one write for all of them.
+    Anything filled in the meantime is left alone. Returns how many values were written."""
+    if not rows:
+        return 0
+    for attempt in (1, 2, 3):
+        cur = groq(STATE_Q, {"id": ch_id})
+        if not cur:
+            return 0
+        now = {(u["kind"], u["_key"], t["_key"]): t for u in cur.get("units") or [] for t in u.get("teekas") or []}
+        sets, n = {}, 0
+        for w, value, flags in rows:
+            t = now.get((w["kind"], w["unit"], w["teeka"]))
+            if t is None or t.get("pm" if field == "padaccheda" else "am") or (value is not None and t.get(field)):
+                continue
+            base = _path(w)
+            if value is None:
+                sets[f"{base}.{field}Meta"] = _meta(["not-sanskrit"], source="skipped")
+            else:
+                sets[f"{base}.{field}"] = value
+                sets[f"{base}.{field}Meta"] = _meta(flags)
+                n += 1
+        if not sets:
+            return 0
+        try:
+            mutate([{"patch": {"id": ch_id, "ifRevisionID": cur["_rev"], "set": sets}}])
+            return n
+        except RuntimeError as e:                      # another job changed the chapter just now: read again
+            if "409" not in str(e) or attempt == 3:
+                raise
 
 
 # ------------------------------------------------------------------ one chapter
@@ -289,8 +308,7 @@ def process_chapter(c, mode, langs=None):
         return 0
     work, skipped = build_work(ch, mode, langs)
     if mode != "translate":
-        for w in skipped:
-            write_skip(c["_id"], w, mode)
+        write_batch(c["_id"], mode, [(w, None, []) for w in skipped])
     if not work:
         return 0
     log(f"{ch['title']}: {len(work)} teekas for {mode} ({sum(len(w['chunks']) for w in work)} passages)")
@@ -313,6 +331,7 @@ def process_chapter(c, mode, langs=None):
             log(f"batch skipped ({e}); its teekas stay as they are for the next run")
             continue
         got.update(res)
+        ready = []
         for wi, w in enumerate(work):                   # write every teeka whose pieces are all done
             if w.get("done") or not all(f"{wi}.{ci}" in got for ci in range(len(w["chunks"]))):
                 continue
@@ -328,9 +347,12 @@ def process_chapter(c, mode, langs=None):
                     flags += [f for f in p["flags"] if f not in flags]
                 if mode == "anvaya":
                     flags += [f for f in anvaya_flags(w["text"], joined, False, w["padaccheda"]) if f not in flags]
-                ok = write_field(c["_id"], w, mode, joined, flags)
+                ready.append((w, joined, flags))
+                ok = False
             w["done"] = True
             written += 1 if ok else 0
+        if mode != "translate":
+            written += write_batch(c["_id"], mode, ready)
     return written
 
 
