@@ -47,14 +47,7 @@ jobs:
       - name: Self-test (offline)
         run: python tests/test_teeka.py
 
-      - name: Padaccheda of teekas
-        if: ${{ inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'padaccheda' }}
-        run: python job/teeka_daily.py --mode padaccheda
-
-      - name: Anvaya of teekas
-        if: ${{ !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'anvaya') }}
-        run: python job/teeka_daily.py --mode anvaya
-
-      - name: English / Hindi translation of teekas
-        if: ${{ !cancelled() && (inputs.mode == '' || inputs.mode == 'all' || inputs.mode == 'translate') }}
-        run: python job/teeka_daily.py --mode translate
+      - name: Padaccheda, anvaya and translation of teekas
+        env:
+          MODE: ${{ inputs.mode || 'all' }}
+        run: python job/teeka_daily.py --mode "$MODE"

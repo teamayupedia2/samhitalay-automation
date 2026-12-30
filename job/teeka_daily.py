@@ -20,6 +20,7 @@ import argparse
 import json
 import re
 import sys
+import time
 import uuid
 from datetime import datetime, timezone
 
@@ -262,9 +263,9 @@ def _meta(flags, source="auto-draft"):
 
 STATE_Q = """*[_id == $id][0]{_rev,
   "units": coalesce(verses[count(teekas) > 0]{"kind": "verses", _key, "teekas": teekas[]{_key, padaccheda, anvaya,
-      "pm": padacchedaMeta.source, "am": anvayaMeta.source}}, [])
+      "pm": padacchedaMeta.source, "am": anvayaMeta.source, "have": translations[].language}}, [])
     + coalesce(groups[count(teekas) > 0]{"kind": "groups", _key, "teekas": teekas[]{_key, padaccheda, anvaya,
-      "pm": padacchedaMeta.source, "am": anvayaMeta.source}}, [])}"""
+      "pm": padacchedaMeta.source, "am": anvayaMeta.source, "have": translations[].language}}, [])}"""
 
 
 def write_batch(ch_id, field, rows):
@@ -359,6 +360,162 @@ def process_chapter(c, mode, langs=None):
     return written
 
 
+# ------------------------------------------------------------------ all three steps together (--mode all)
+MAX_MINUTES = int(E("TEEKA_MAX_MINUTES", "165"))    # stop cleanly before the workflow's 180-minute cap
+
+
+def _id(w):
+    return (w["kind"], w["unit"], w["teeka"])
+
+
+def ai_step(work, mode, out):
+    """Runs one step for the given teekas. Finished ones are put in out[teeka] = (work, value, flags)."""
+    got = {}
+    for batch in batches(work):
+        ids = dict(batch)
+        try:
+            if mode == "translate":
+                req = {k: work[int(k.split('.')[0])]["langs"] for k, _ in batch}
+                payload = json.dumps({"items": [{"key": k, "kind": "commentary", "text": t, "languages": req[k]} for k, t in batch]},
+                                     ensure_ascii=False)
+                _, res = generate(batch, system=tr.SYSTEM_TR, payload=payload, validate=lambda d, req=req: tr.validate(d, req))
+            else:
+                system, check = (SYSTEM_PADA, validate_pada) if mode == "padaccheda" else (SYSTEM_ANV, validate_anv)
+                payload = json.dumps({"items": [{"key": k, "text": t} for k, t in batch]}, ensure_ascii=False)
+                _, res = generate(batch, system=system, payload=payload, validate=lambda d, ids=ids, check=check: check(d, ids))
+        except (Exhausted, FatalConfig):
+            raise
+        except Exception as e:
+            log(f"batch skipped ({e}); it stays for the next run")
+            continue
+        got.update(res)
+        for wi, w in enumerate(work):
+            if _id(w) in out or not all(f"{wi}.{ci}" in got for ci in range(len(w["chunks"]))):
+                continue
+            parts = [got[f"{wi}.{ci}"] for ci in range(len(w["chunks"]))]
+            if mode == "translate":
+                out[_id(w)] = (w, {L: "\n".join(p["translations"][L] for p in parts) for L in w["langs"]}, [])
+                continue
+            joined = "\n".join(p[mode] for p in parts)
+            flags = []
+            for p in parts:
+                flags += [f for f in p["flags"] if f not in flags]
+            if mode == "anvaya":
+                flags += [f for f in anvaya_flags(w["text"], joined, False, w["padaccheda"]) if f not in flags]
+            out[_id(w)] = (w, joined, flags)
+
+
+def save_all(ch_id, pada, anv, trans, skips):
+    """One read and one write for everything. Whatever was filled in the meantime is left alone."""
+    if not (pada or anv or trans or skips):
+        return 0
+    for attempt in (1, 2, 3):
+        cur = groq(STATE_Q, {"id": ch_id})
+        if not cur:
+            return 0
+        now = {(u["kind"], u["_key"], t["_key"]): t for u in cur.get("units") or [] for t in u.get("teekas") or []}
+        sets, muts, touched = {}, [], set()
+        for field, meta, done in (("padaccheda", "pm", pada), ("anvaya", "am", anv)):
+            for key, (w, value, flags) in done.items():
+                t = now.get(key)
+                if t is None or t.get(meta) or t.get(field):
+                    continue
+                sets[f"{_path(w)}.{field}"] = value
+                sets[f"{_path(w)}.{field}Meta"] = _meta(flags)
+                touched.add(key)
+        for w, field in skips:
+            t = now.get(_id(w))
+            if t is not None and not t.get("pm" if field == "padaccheda" else "am"):
+                sets[f"{_path(w)}.{field}Meta"] = _meta(["not-sanskrit"], source="skipped")
+        if sets:
+            muts.append({"patch": {"id": ch_id, "set": sets}})
+        for key, (w, texts, _) in trans.items():
+            t = now.get(key)
+            have = {str(x).lower() for x in (t or {}).get("have") or [] if x}
+            missing = {L: x for L, x in texts.items() if L.lower() not in have}
+            if t is not None and missing:
+                muts += tr.patches(ch_id, w, missing)
+                touched.add(key)
+        if not muts:
+            return 0
+        muts[0]["patch"]["ifRevisionID"] = cur["_rev"]
+        try:
+            mutate(muts)
+            return len(touched)
+        except RuntimeError as e:
+            if "409" not in str(e) or attempt == 3:
+                raise
+
+
+def process_combined(c, langs, deadline):
+    ch = groq(CHAPTER_Q, {"id": c["_id"]})
+    if not ch:
+        return 0
+    if ch.get("hasDraft"):
+        log(f"skip {ch['title']}: open Studio draft")
+        return 0
+    teekas = [(u, t) for u in ch.get("units") or [] for t in u.get("teekas") or []]
+    skips, todo = [], []
+    for u, t in teekas:
+        one = {"units": [{**u, "teekas": [t]}]}
+        pw, ps = build_work(one, "padaccheda")
+        aw, as_ = build_work(one, "anvaya")
+        rw = build_work(one, "translate", langs)[0] if langs else []
+        skips += [(w, "padaccheda") for w in ps] + [(w, "anvaya") for w in as_]
+        if pw or aw or rw:
+            todo.append((u, t))
+    if not todo:
+        save_all(c["_id"], {}, {}, {}, skips)
+        return 0
+    log(f"{ch['title']}: {len(todo)} teekas to finish")
+    written = 0
+    for i in range(0, len(todo), BATCH_ITEMS):
+        if time.monotonic() > deadline:
+            break
+        group = todo[i:i + BATCH_ITEMS]
+        units = lambda: {"units": [{**u, "teekas": [t]} for u, t in group]}
+        pada, anv, trans = {}, {}, {}
+        try:
+            ai_step(build_work(units(), "padaccheda")[0], "padaccheda", pada)
+            for u, t in group:                       # the new padaccheda is what anvaya works from
+                key = (u["kind"], u["_key"], t["_key"])
+                if key in pada:
+                    t["padaccheda"] = pada[key][1]
+            ai_step(build_work(units(), "anvaya")[0], "anvaya", anv)
+            if langs:
+                ai_step(build_work(units(), "translate", langs)[0], "translate", trans)
+        finally:                                     # keep what is done, even when the AI quota ends
+            written += save_all(c["_id"], pada, anv, trans, skips)
+            skips = []
+    return written
+
+
+def run_combined(max_chapters, busy=frozenset()):
+    deadline = time.monotonic() + MAX_MINUTES * 60
+    chapters = {c["_id"]: c for mode in ("padaccheda", "anvaya", "translate") for c in pending(mode) if c["_id"] not in busy}
+    todo = sorted(chapters.values(), key=lambda c: (granth_rank(c.get("samhitaCode")), str(c.get("samhitaCode")),
+                                                   c.get("sthana") or 0, c.get("chapter") or 0))
+    by_book = book_languages()
+    log(f"[all] {len(todo)} chapters waiting")
+    core.log_granth_order(todo)
+    done = 0
+    for c in todo:
+        if (max_chapters and done >= max_chapters) or time.monotonic() > deadline:
+            break
+        langs = [L for L in langs_for_translate() if by_book.get(c.get("samhitaCode")) != L.lower()]
+        try:
+            done += 1 if process_combined(c, langs, deadline) else 0
+        except Exhausted:
+            log("no key/model could answer; stopping. Done so far is saved.")
+            break
+        except FatalConfig as e:
+            log("FATAL:", e)
+            sys.exit(1)
+        except Exception as e:
+            log(f"chapter {c['title']} failed: {e}")
+    log(f"[all] chapters with new results this run: {done}")
+
+
 # ------------------------------------------------------------------ verses (mula) come first
 def mula_remaining():
     """Chapters the verse jobs still have work on: sandhi / anvaya (daily.yml) or a verse translation (translate.yml).
@@ -432,8 +589,9 @@ def main():
     if waiting:
         names = ", ".join(str(c.get("title") or c["_id"]) for c in waiting[:5])
         log(f"verses (mula) still pending in {len(waiting)} chapter(s), their teekas wait, e.g. {names}")
-    modes = ["padaccheda", "anvaya", "translate"] if a.mode == "all" else [a.mode]
-    for m in modes:
+    if a.mode == "all":
+        run_combined(a.max_chapters, busy)
+    for m in ([] if a.mode == "all" else [a.mode]):
         if not run_mode(m, a.max_chapters, busy):
             break                                        # quota is gone: the next scheduled run continues
     print_stats()
