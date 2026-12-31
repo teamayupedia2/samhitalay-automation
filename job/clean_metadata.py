@@ -23,6 +23,7 @@ import sys
 from sanity_ai_daily import groq, mutate, log, TRANSLATION_AUTHOR
 
 KEEP_SOURCES = {"ai-approved", "ai-edited"}      # your own earlier pipeline; renamed only with --include-legacy
+OLD_NAMES = re.compile(r"^AI \(|gemini|deepseek|^AyuPedia$", re.I)   # earlier credits, renamed to TRANSLATION_AUTHOR
 MODEL_WORDS = re.compile(r"gemini|deepseek|gpt|claude|llama|qwen|mistral|gemma", re.I)
 TEEKA_FIELDS = 'teekas[]{_key, translations, padacchedaMeta, anvayaMeta}'
 UNIT_FIELDS = '{_key, analysisMeta, anvayaMeta, enrichMeta, wordsMeta, translations, ' + TEEKA_FIELDS + '}'
@@ -37,10 +38,10 @@ def _is_machine_translation(t):
 def _credit_translations(st, un, n, tbase, translations):
     """Machine-written translations get the public name (or none) instead of 'AI (model)' / an empty author."""
     for t in translations or []:
-        if not _is_machine_translation(t):
+        if not (_is_machine_translation(t) or re.search("gemini|deepseek", str(t.get("author") or ""), re.I)):
             continue
         author = str(t.get("author") or "")
-        if author.startswith("AI (") or (not author and TRANSLATION_AUTHOR):
+        if (OLD_NAMES.search(author) and author != TRANSLATION_AUTHOR) or (not author and TRANSLATION_AUTHOR):
             tp = f'{tbase}.translations[_key=="{t["_key"]}"]'
             st[f"{tp}.auto"] = True
             if TRANSLATION_AUTHOR:
